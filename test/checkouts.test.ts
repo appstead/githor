@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+import { Checkouts, parseBranches, parseRemote, parseStatus } from '../src/server/checkouts.js';
+import { processRunner } from '../src/server/exec.js';
+import { git, pushCommit, world, write } from './helpers.js';
+
+test('status: branch, sync and each kind of change come from one porcelain v2 read', () => {
+  const s = parseStatus(['# branch.oid 0123456789abcdef', '# branch.head feat/x', '# branch.upstream origin/feat/x', '# branch.ab +2 -3', '1 M. N... 100644 100644 100644 a b f1', '1 .M N... 100644 100644 100644 a b f2', '1 MM N... 100644 100644 100644 a b f3', 'u UU N... 1 2 3 4 a b c f4', '? new.txt', ''].join('\n'));
+  assert.deepEqual(s, { branch: 'feat/x', head: '0123456', upstream: 'origin/feat/x', ahead: 2, behind: 3, gone: false, changes: { staged: 2, modified: 2, untracked: 1, conflicted: 1 } });
+});
+
+test('status: an upstream git names without ahead/behind is gone; a detached HEAD has no branch', () => {
+  assert.equal(parseStatus('# branch.oid abcdef0123\n# branch.head feat/x\n# branch.upstream origin/feat/x\n').gone, true);
+  const detached = parseStatus('# branch.oid abcdef0123\n# branch.head (detached)\n');
+  assert.equal(detached.branch, null);
+  assert.equal(detached.gone, false, 'no upstream at all is not gone');
+});
+
+test('branches: tracking, gone and merged read from for-each-ref', () => {
+  const b = parseBranches(['main\torigin/main\t\t*\t1700000000', 'feat/a\torigin/feat/a\tahead 1, behind 2\t \t1700000100', 'old\torigin/old\tgone\t \t1600000000', 'local\t\t\t \t1700000200'].join('\n'), new Set(['old']));
+  assert.deepEqual(
+    b.map((x) => [x.name, x.current, x.ahead, x.behind, x.gone, x.merged, x.upstream]),
+    [
+      ['feat/a', false, 1, 2, false, false, 'origin/feat/a'],
+      ['local', false, 0, 0, false, false, null],
+      ['main', true, 0, 0, false, false, 'origin/main'],
+      ['old', false, 0, 0, true, true, 'origin/old'],
+    ]
+  );
+});
+
+test('remote: ssh, https and an ssh host alias all name the same GitHub repository', () => {
+  const want = { host: 'github.com', owner: 'appstead', name: 'githor' };
+  assert.deepEqual(parseRemote('git@github.com:appstead/githor.git'), want);
+  assert.deepEqual(parseRemote('https://github.com/appstead/githor'), want);
+  assert.deepEqual(parseRemote('ssh://git@github.com/appstead/githor.git'), want);
+  assert.deepEqual(parseRemote('git@github.com-work:appstead/githor.git\n'), want);
+  assert.equal(parseRemote('/local/path/repo.git'), null);
+});
+
+test('checkouts: lists the repositories under the root with what git says of each', async () => {
+  const w = world();
+  const a = w.clone('a');
+  w.clone('b');
+  fs.mkdirSync(path.join(w.root, 'not-a-repo'));
+  write(a, 'a.txt', 'changed\n');
+  write(a, 'new.txt', 'x\n');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  const repos = await c.list();
+  assert.deepEqual(repos.map((r) => r.name), ['a', 'b']);
+  const ra = repos[0]!;
+  assert.equal(ra.branch, 'main');
+  assert.equal(ra.defaultBranch, 'main');
+  assert.deepEqual(ra.changes, { staged: 0, modified: 1, untracked: 1, conflicted: 0 });
+  assert.equal(repos[1]!.ahead + repos[1]!.behind, 0);
+});
+
+test('update: fast-forwards the current branch; update main fetches into a main that is not checked out', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const other = w.clone('other');
+  git(a, 'switch', '-q', '-c', 'feat/x');
+  pushCommit({ dir: other, branch: 'main', file: 'b.txt', text: 'two\n' });
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+  const out = await c.updateMain();
+  assert.ok(out.every((o) => o.ok), JSON.stringify(out));
+  assert.equal(git(a, 'rev-parse', 'main'), git(other, 'rev-parse', 'main'), 'main of a moved without being checked out');
+  assert.equal(git(a, 'branch', '--show-current').trim(), 'feat/x', 'and the branch a is on stays');
+});
+
+test('clean: a merged branch goes with -d, a gone one with -D, the current one never; nothing goes unconfirmed', async () => {
+  const w = world();
+  const a = w.clone('a');
+  git(a, 'branch', 'merged-one');
+  git(a, 'switch', '-q', '-c', 'feat/gone');
+  write(a, 'g.txt', 'g\n');
+  git(a, 'add', '.');
+  git(a, 'commit', '-q', '-m', 'g');
+  git(a, 'push', '-q', '-u', 'origin', 'feat/gone');
+  git(a, 'push', '-q', 'origin', '--delete', 'feat/gone');
+  git(a, 'switch', '-q', 'main');
+  git(a, 'fetch', '-q', '--prune');
+  git(a, 'switch', '-q', '-c', 'current');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+  const found = await c.cleanCandidates();
+  assert.deepEqual(found.map((f) => [f.branch, f.why]).sort(), [['feat/gone', 'gone'], ['merged-one', 'merged']]);
+  await assert.rejects(() => c.cleanBranches(found, false), { code: 'needs_confirmation' });
+  const out = await c.cleanBranches(found, true);
+  assert.ok(out.every((o) => o.ok), JSON.stringify(out));
+  assert.deepEqual(git(a, 'branch', '--format=%(refname:short)').split('\n').filter(Boolean).sort(), ['current', 'main']);
+});
+
+test('delete: an unmerged branch asks for force; the checked-out one is refused', async () => {
+  const w = world();
+  const a = w.clone('a');
+  git(a, 'switch', '-q', '-c', 'work');
+  write(a, 'w.txt', 'w\n');
+  git(a, 'add', '.');
+  git(a, 'commit', '-q', '-m', 'w');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+  await assert.rejects(() => c.deleteBranch({ repo: 'a', branch: 'work', force: false, confirmed: true }), { code: 'current_branch' });
+  git(a, 'switch', '-q', 'main');
+  const first = await c.deleteBranch({ repo: 'a', branch: 'work', force: false, confirmed: true });
+  assert.equal(first.ok, false);
+  assert.equal(first.unmerged, true);
+  assert.equal((await c.deleteBranch({ repo: 'a', branch: 'work', force: true, confirmed: true })).ok, true);
+  await assert.rejects(() => c.branches('../outside'), { code: 'no_repo' }, 'only a repository under the root');
+});
