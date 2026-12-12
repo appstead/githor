@@ -103,7 +103,7 @@ export function Runs() {
           title: `Replace ${r.branch?.name ?? 'the branch'} on origin?`,
           body: (
             <>
-              <p>The rebased branch replaces the one on origin (a forced push with a lease: refused if anyone pushed to it since). Whoever has it checked out will need to reset to it.</p>
+              <p>The rebased branch replaces the one on origin. Every commit origin had on it is rebased here, so none is dropped; the forced push carries a lease and is refused if anyone pushed to it since. Whoever has it checked out will need to reset to it.</p>
               <pre>{r.pending ?? ''}</pre>
             </>
           ),

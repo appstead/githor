@@ -1,71 +1,37 @@
 // Claude Code run by githor itself (`claude -p`), its stream-json read into lines a person can follow.
-import { spawn } from 'node:child_process';
-
 import { EFFORTS, MODELS } from '../shared/agents.js';
 import type { AgentOptions } from '../shared/api.js';
-import { QUIET_ENV } from './exec.js';
 import { obj } from './narrow.js';
-
-/** A program that runs for a while, its output read line by line as it comes. */
-export interface Live {
-  onLine(fn: (line: string) => void): void;
-  /** Called once: the exit code, -1 when it could not start or was killed. */
-  onExit(fn: (code: number) => void): void;
-  kill(): void;
-}
-
-export interface Spawner {
-  spawn(cmd: string, args: readonly string[], opts: { cwd: string }): Live;
-}
-
-export function processSpawner(): Spawner {
-  return {
-    spawn(cmd, args, { cwd }) {
-      const child = spawn(cmd, args, { cwd, env: { ...process.env, ...QUIET_ENV }, stdio: ['ignore', 'pipe', 'pipe'] });
-      const lines: ((l: string) => void)[] = [];
-      const exits: ((c: number) => void)[] = [];
-      let exited = false;
-      const exit = (code: number): void => {
-        if (exited) return;
-        exited = true;
-        exits.forEach((f) => f(code));
-      };
-      const reader = (): ((chunk: Buffer) => void) => {
-        let rest = '';
-        return (chunk) => {
-          const parts = (rest + chunk.toString('utf8')).split('\n');
-          rest = parts.pop() ?? '';
-          for (const p of parts) lines.forEach((f) => f(p));
-        };
-      };
-      child.stdout.on('data', reader());
-      child.stderr.on('data', reader());
-      child.on('error', (e) => {
-        lines.forEach((f) => f(e.message));
-        exit(-1);
-      });
-      child.on('close', (code) => exit(code ?? -1));
-      return {
-        onLine: (f) => void lines.push(f),
-        onExit: (f) => void exits.push(f),
-        kill: () => void child.kill('SIGTERM'),
-      };
-    },
-  };
-}
 
 export function checkOptions(o: AgentOptions): AgentOptions {
   if (!MODELS.some((m) => m.id === o.model) || !EFFORTS.includes(o.effort)) throw new Error(`unknown model or effort: ${o.model}, ${o.effort}`);
   return o;
 }
 
-/** Tools an agent that only reads may use. */
-export const READ_TOOLS = ['Read', 'Grep', 'Glob', 'Bash(git log:*)', 'Bash(git diff:*)', 'Bash(git show:*)', 'Bash(gh pr view:*)', 'Bash(gh pr diff:*)'];
-/** And one that changes files in its worktree: githor commits and pushes, never the agent. */
-export const EDIT_TOOLS = [...READ_TOOLS, 'Edit', 'Write', 'MultiEdit', 'Bash(git status:*)'];
+/** Tools of an agent that only reads (a review). No agent runs commands: what it needs of git, githor gives it. */
+export const READ_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob'];
+/** And of one that changes files in its worktree: githor commits and pushes, never the agent. */
+export const EDIT_TOOLS: readonly string[] = [...READ_TOOLS, 'Edit', 'Write'];
 
-export function claudeArgs({ prompt, options, tools }: { prompt: string; options: AgentOptions; tools: readonly string[] }): string[] {
-  return ['-p', prompt, '--model', options.model, '--effort', options.effort, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', tools.join(',')];
+/** The prompt goes to stdin: a long one (logs of failed checks) would not fit in an argument, and `ps` would show it. */
+export function claudeArgs({ options, tools }: { options: AgentOptions; tools: readonly string[] }): string[] {
+  const list = tools.join(',');
+  return [
+    '-p',
+    '--model', options.model,
+    '--effort', options.effort,
+    '--output-format', 'stream-json',
+    '--verbose',
+    // Exactly these tools, and nothing of the folder's own settings, hooks or MCP servers: a pull request's
+    // `.claude/` or `.mcp.json` runs nothing on this machine.
+    '--tools', list,
+    ...(list ? ['--allowedTools', list] : []),
+    '--restricted',
+    '--setting-sources', '',
+    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+    '--no-session-persistence',
+    '--permission-mode', tools.includes('Edit') ? 'acceptEdits' : 'dontAsk',
+  ];
 }
 
 function toolLine(input: Record<string, unknown>): string {

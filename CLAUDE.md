@@ -56,8 +56,9 @@ test/                 node:test, against fake runners and throwaway git reposito
 
 **Invariants**
 
-- **Every process runs through the `Runner` interface (`src/server/exec.ts`), with an argument array and a timeout.**
-  No shell strings: branch names and titles come from outside. Tests pass a fake runner. Reference: `checkouts.ts`.
+- **Every process runs through the `Runner` interface (`src/server/exec.ts`), or `Spawner` for Claude Code's long runs,
+  with an argument array, a timeout and a cancel signal; it ends with all it started.** No shell strings: branch names
+  and titles come from outside. Tests pass a fake runner. Reference: `checkouts.ts`.
 - **Data from git, gh, the claudestrator CLI and the page arrives as `unknown`/text and is parsed once, at the edge.**
   Reference: `github.ts` (`parseSearch`).
 - **Nothing destructive without the page's confirmation**: deleting a branch, discarding changes, pushing. The server

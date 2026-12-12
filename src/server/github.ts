@@ -21,6 +21,11 @@ const TAB_QUALIFIER: Record<PrTab, string> = {
 
 /** GitHub's search returns at most this many per request; the page says when there are more. */
 const PAGE = 100;
+/** Of failed checks an agent reads the end of each run's log, for a few runs, and never more than `LOGS_KEEP` in all. */
+const LOG_RUNS = 5;
+const RUN_LOG_LINES = 300;
+const RUN_LOG_KEEP = 20_000;
+export const LOGS_KEEP = 100_000;
 
 const PR_FIELDS = `... on PullRequest {
   number title url isDraft updatedAt headRefName baseRefName mergeable reviewDecision isCrossRepository
@@ -345,7 +350,10 @@ export class GitHub {
     const { owner, repo, number } = checkRef(pr);
     const R = ['-R', `${owner}/${repo}`];
     const runs = failedRuns(await this.#checksAnyway(String(number), R));
-    const logs = await Promise.all(runs.map(async (id) => (await this.#gh(['run', 'view', id, '--log-failed', ...R], { timeoutMs: 120_000 })).stdout.split('\n').slice(-300).join('\n')));
-    return logs.join('\n\n');
+    const logs = await Promise.all(
+      runs.slice(0, LOG_RUNS).map(async (id) => (await this.#gh(['run', 'view', id, '--log-failed', ...R], { timeoutMs: 120_000 })).stdout.split('\n').slice(-RUN_LOG_LINES).join('\n').slice(-RUN_LOG_KEEP))
+    );
+    const more = runs.length > LOG_RUNS ? [`(${runs.length - LOG_RUNS} more failed runs left out)`] : [];
+    return [...more, ...logs].join('\n\n').slice(0, LOGS_KEEP);
   }
 }
