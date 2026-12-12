@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --w: 1280px; --h: 640px; }
+  html, body { margin: 0; padding: 0; background: #0b0f17; }
+  .card { position: relative; width: var(--w); height: var(--h); overflow: hidden;
+    background:
+      radial-gradient(ellipse 60% 75% at 30% 40%, rgba(56, 120, 220, 0.22), transparent 70%),
+      radial-gradient(ellipse 50% 60% at 85% 90%, rgba(240, 110, 40, 0.10), transparent 70%),
+      linear-gradient(160deg, #0f1622 0%, #0a0e15 60%, #080b11 100%);
+    font-family: "Avenir Next", "SF Pro Display", -apple-system, sans-serif; color: #e6edf3; }
+  svg.sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .hammer { position: absolute; filter: drop-shadow(0 30px 40px rgba(0, 0, 0, 0.6)); }
+  .text { position: absolute; }
+  .name { font-weight: 800; letter-spacing: -0.02em; line-height: 0.9; margin: 0;
+    background: linear-gradient(180deg, #ffffff 0%, #c9dcf5 55%, #8fb3e6 100%); -webkit-background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 24px rgba(88, 166, 255, 0.35)); }
+  .name b { font-weight: 800; background: linear-gradient(180deg, #ffd38a 0%, #ff9a3d 60%, #f06a1f 100%); -webkit-background-clip: text; color: transparent; }
+  .tag { margin: 0; color: #b6c2d1; font-weight: 500; line-height: 1.35; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; }
+  .chip { padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(121, 192, 255, 0.35); background: rgba(56, 139, 253, 0.10); color: #a5d0ff; font-weight: 600; letter-spacing: 0.01em; }
+  .chip.warm { border-color: rgba(255, 154, 61, 0.4); background: rgba(255, 140, 50, 0.10); color: #ffc58a; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <svg class="sky" id="sky" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur stdDeviation="9" result="wide" />
+        <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="near" />
+        <feMerge><feMergeNode in="wide" /><feMergeNode in="wide" /><feMergeNode in="near" /><feMergeNode in="SourceGraphic" /></feMerge>
+      </filter>
+      <filter id="clouds"><feTurbulence type="fractalNoise" baseFrequency="0.006 0.012" numOctaves="5" seed="7" /><feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.5  0 0 0 0 0.75  0 0 0 0.55 -0.18" /></filter>
+      <radialGradient id="flash" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#bfe0ff" stop-opacity="0.42" /><stop offset="0.45" stop-color="#7fb6ff" stop-opacity="0.12" /><stop offset="1" stop-color="#9fd0ff" stop-opacity="0" /></radialGradient>
+    </defs>
+    <rect width="100%" height="100%" filter="url(#clouds)" opacity="0.55" />
+    <g id="bolts" filter="url(#glow)"></g>
+    <g id="nodes" filter="url(#glow)"></g>
+  </svg>
+  <img class="hammer" id="hammer" src="hammer.png" alt="">
+  <div class="text" id="text">
+    <h1 class="name">git<b>hor</b></h1>
+    <p class="tag" id="tag">Git across all your repositories,<br>with AI agents that strike where it counts.</p>
+    <div class="chips" id="chips"><span class="chip">Pull requests</span><span class="chip">Checkouts</span><span class="chip warm">AI agents</span><span class="chip">Claudestrator plugin</span></div>
+  </div>
+</div>
+<script>
+(() => {
+  // Layouts: the social card (1280×640) and the README banner (1280×400).
+  const LAYOUTS = {
+    social: { w: 1280, h: 640, hammer: { x: -30, y: 40, size: 640 }, text: { x: 600, y: 170, name: 148, tag: 30, chip: 19, gap: 26 } },
+    banner: { w: 1280, h: 400, hammer: { x: 40, y: -20, size: 440 }, text: { x: 520, y: 92, name: 124, tag: 25, chip: 17, gap: 20 } },
+  };
+  const L = LAYOUTS[new URLSearchParams(location.search).get('layout') || 'social'];
+  const card = document.getElementById('card');
+  card.style.setProperty('--w', `${L.w}px`);
+  card.style.setProperty('--h', `${L.h}px`);
+  const hammer = document.getElementById('hammer');
+  Object.assign(hammer.style, { left: `${L.hammer.x}px`, top: `${L.hammer.y}px`, width: `${L.hammer.size}px` });
+  const text = document.getElementById('text');
+  Object.assign(text.style, { left: `${L.text.x}px`, top: `${L.text.y}px`, display: 'flex', flexDirection: 'column', gap: `${L.text.gap}px` });
+  document.querySelector('.name').style.fontSize = `${L.text.name}px`;
+  document.getElementById('tag').style.fontSize = `${L.text.tag}px`;
+  for (const c of document.querySelectorAll('.chip')) c.style.fontSize = `${L.text.chip}px`;
+
+  // The head of the hammer, in the card: where the image puts it (the render's head sits at about 0.48, 0.3).
+  const at = (fx, fy) => [L.hammer.x + fx * L.hammer.size, L.hammer.y + fy * L.hammer.size];
+  const head = at(0.47, 0.3);
+
+  // A seeded random, so each render is the same picture.
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+  /** A bolt between two points: the segment split again and again, each middle pushed aside. */
+  function bolt(a, b, rough = 0.22, depth = 6) {
+    let pts = [a, b];
+    for (let d = 0; d < depth; d++) {
+      const next = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        const [x1, y1] = pts[i - 1];
+        const [x2, y2] = pts[i];
+        const len = Math.hypot(x2 - x1, y2 - y1);
+        const nx = -(y2 - y1) / len;
+        const ny = (x2 - x1) / len;
+        const off = (rnd() - 0.5) * len * rough;
+        next.push([(x1 + x2) / 2 + nx * off, (y1 + y2) / 2 + ny * off], pts[i]);
+      }
+      pts = next;
+    }
+    return pts;
+  }
+  const NS = 'http://www.w3.org/2000/svg';
+  const bolts = document.getElementById('bolts');
+  const nodes = document.getElementById('nodes');
+  function draw(pts, width, color, opacity = 1) {
+    const p = document.createElementNS(NS, 'polyline');
+    p.setAttribute('points', pts.map((q) => q.join(',')).join(' '));
+    Object.entries({ fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', opacity }).forEach(([k, v]) => p.setAttribute(k, v));
+    bolts.appendChild(p);
+  }
+  function strike(a, b, width) {
+    const pts = bolt(a, b);
+    draw(pts, width * 2.4, '#3d8bff', 0.55);
+    draw(pts, width, '#e9f4ff');
+    // Twigs: short forks that die out.
+    for (let i = 8; i < pts.length - 8; i += 9 + Math.floor(rnd() * 10)) {
+      if (rnd() < 0.45) continue;
+      const [x, y] = pts[i];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.7);
+      const len = 30 + rnd() * 60;
+      const t = bolt([x, y], [x + Math.cos(ang) * len, y + Math.sin(ang) * len], 0.35, 4);
+      draw(t, width * 0.9, '#3d8bff', 0.5);
+      draw(t, width * 0.4, '#d8ecff', 0.85);
+    }
+  }
+  function commit([x, y], r) {
+    const c = document.createElementNS(NS, 'circle');
+    Object.entries({ cx: x, cy: y, r, fill: '#ffb054', stroke: '#fff1dc', 'stroke-width': r * 0.35 }).forEach(([k, v]) => c.setAttribute(k, v));
+    nodes.appendChild(c);
+  }
+
+  // The git graph as lightning: a trunk falls from the sky to the head; a branch leaves it and merges back on the way.
+  const s = L.h / 640;
+  // Where it lands: the hammer's upper face.
+  const land = at(0.66, 0.2);
+  const sky = [land[0] + 260 * s, -30];
+  const c1 = [land[0] + 215 * s, land[1] - 150 * s];
+  const c2 = [land[0] + 120 * s, land[1] - 95 * s];
+  const c3 = [land[0] + 45 * s, land[1] - 30 * s];
+  const b1 = [land[0] + 330 * s, land[1] - 70 * s];
+  const b2 = [land[0] + 215 * s, land[1] + 5 * s];
+  strike(sky, c1, 3.2 * s);
+  strike(c1, c2, 3.2 * s);
+  strike(c2, c3, 3.2 * s);
+  strike(c3, land, 3.6 * s);
+  strike(c1, b1, 2.4 * s);
+  strike(b1, b2, 2.4 * s);
+  strike(b2, c3, 2.4 * s);
+  // A flash where it lands.
+  const f = document.createElementNS(NS, 'circle');
+  Object.entries({ cx: land[0], cy: land[1], r: 190 * s, fill: 'url(#flash)' }).forEach(([k, v]) => f.setAttribute(k, v));
+  bolts.insertBefore(f, bolts.firstChild);
+  [c1, c2, c3, b1, b2].forEach((p) => commit(p, 9 * s));
+})();
+</script>
+</body>
+</html>
