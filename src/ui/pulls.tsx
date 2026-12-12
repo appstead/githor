@@ -1,5 +1,5 @@
 // Pull requests: GitHub's search by role, filtered here; on each, agents and git actions.
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import { EFFORTS, FIX_CHECKS_SCENARIO, MODELS } from '../shared/agents';
 import type { AgentKind, ChecksState, Effort, PrAction, PrTab, PullRequest, Scenario, Tools } from '../shared/api';
@@ -177,16 +177,21 @@ export function Pulls({ tools }: { tools: Tools }) {
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [prefs, setPrefs] = usePrefs();
 
+  const latest = useRef(0);
   const load = useCallback(
     async (refresh: boolean) => {
+      // Only the last request is shown: an answer for the tab left a moment ago would put its list under this one.
+      const mine = ++latest.current;
       setLoading(true);
       try {
-        setData(await call('pulls', { tab, refresh }));
+        const got = await call('pulls', { tab, refresh });
+        if (mine !== latest.current) return;
+        setData(got);
         setError(null);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (mine === latest.current) setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setLoading(false);
+        if (mine === latest.current) setLoading(false);
       }
     },
     [tab]
