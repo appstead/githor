@@ -52,6 +52,11 @@ export interface CleanCandidate {
   repo: string;
   branch: string;
   why: 'merged' | 'gone';
+  /**
+   * Its commits whose change is in no commit of the default branch (`git cherry`): lost when it is deleted. 0 for a
+   * merged one; null when git could not tell.
+   */
+  unique: number | null;
 }
 
 /** What one repository made of an action on many. */

@@ -44,7 +44,9 @@ function candidates(v: unknown): CleanCandidate[] {
   if (!Array.isArray(v) || v.length > 1000) throw new ApiError('bad_params', 'items is not a list');
   return v.map((i) => {
     const p = obj(i);
-    return { repo: str(p, 'repo'), branch: str(p, 'branch'), why: oneOf(p, 'why', ['merged', 'gone'] as const) };
+    const unique = p['unique'];
+    if (unique !== null && !(Number.isInteger(unique) && (unique as number) >= 0)) throw new ApiError('bad_params', 'unique is not a count');
+    return { repo: str(p, 'repo'), branch: str(p, 'branch'), why: oneOf(p, 'why', ['merged', 'gone'] as const), unique: unique as number | null };
   });
 }
 

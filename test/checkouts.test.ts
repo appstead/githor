@@ -112,3 +112,32 @@ test('delete: an unmerged branch asks for force; the checked-out one is refused'
   assert.equal((await c.deleteBranch({ repo: 'a', branch: 'work', force: true, confirmed: true })).ok, true);
   await assert.rejects(() => c.branches('../outside'), { code: 'no_repo' }, 'only a repository under the root');
 });
+
+test('clean: a gone branch says how many commits only it has, and one that changed since it was shown is left', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const gone = (branch: string, file: string): void => {
+    git(a, 'switch', '-q', '-c', branch, 'main');
+    write(a, file, `${file}\n`);
+    git(a, 'add', '.');
+    git(a, 'commit', '-q', '-m', file);
+    git(a, 'push', '-q', '-u', 'origin', branch);
+    git(a, 'push', '-q', 'origin', '--delete', branch);
+  };
+  gone('feat/own', 'own.txt');
+  gone('feat/picked', 'picked.txt');
+  // Its change went into main as a commit of its own (a rebase merge): nothing is lost with it.
+  git(a, 'switch', '-q', 'main');
+  git(a, 'cherry-pick', '-x', 'feat/picked');
+  git(a, 'push', '-q', 'origin', 'main');
+  git(a, 'fetch', '-q', '--prune');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+  const found = await c.cleanCandidates();
+  assert.deepEqual(found.map((f) => [f.branch, f.why, f.unique]).sort(), [['feat/own', 'gone', 1], ['feat/picked', 'gone', 0]]);
+
+  const shownAsMerged = { repo: 'a', branch: 'feat/own', why: 'merged' as const, unique: 0 };
+  const [out] = await c.cleanBranches([shownAsMerged], true);
+  assert.equal(out!.ok, false);
+  assert.match(git(a, 'branch', '--list', 'feat/own'), /feat\/own/, 'still there: -D would have dropped what the page never showed');
+});

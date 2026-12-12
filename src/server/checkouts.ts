@@ -202,12 +202,21 @@ export class Checkouts {
   async cleanCandidates(): Promise<CleanCandidate[]> {
     const repos = (this.#last.size ? [...this.#last.values()] : await this.list()).filter((r) => !r.error && r.defaultBranch);
     const lists = await Promise.all(repos.map((r) => this.#reads(async () => ({ r, branches: await this.branches(r.name).catch(() => []) }))));
-    return lists.flatMap(({ r, branches }) =>
-      branches.filter((b) => !b.current && b.name !== r.defaultBranch && (b.merged || b.gone)).map((b): CleanCandidate => ({ repo: r.name, branch: b.name, why: b.merged ? 'merged' : 'gone' }))
+    const found = lists.flatMap(({ r, branches }) =>
+      branches.filter((b) => !b.current && b.name !== r.defaultBranch && (b.merged || b.gone)).map((b): CleanCandidate & { base: string } => ({ repo: r.name, branch: b.name, why: b.merged ? 'merged' : 'gone', unique: 0, base: r.defaultBranch! }))
     );
+    // Only a gone branch can hold work of its own; gone ones are few, each counted in parallel (bounded).
+    return Promise.all(found.map(({ base, ...c }) => (c.why === 'merged' ? c : this.#reads(async () => ({ ...c, unique: await this.#unique(c.repo, base, c.branch) })))));
   }
 
-  /** Deletes the branches the page confirmed; one now current, or no longer a candidate, is left. */
+  /** The branch's commits whose change is not in the default branch: a rebase-merged commit is not counted. */
+  async #unique(repo: string, base: string, branch: string): Promise<number | null> {
+    const upstream = (await this.#hasRef(repo, `refs/remotes/origin/${base}`)) ? `refs/remotes/origin/${base}` : `refs/heads/${base}`;
+    const r = await this.#git(repo, ['cherry', upstream, `refs/heads/${branch}`]);
+    return r.code === 0 ? r.stdout.split('\n').filter((l) => l.startsWith('+ ')).length : null;
+  }
+
+  /** Deletes the branches the page confirmed; one now current, no longer a candidate, or changed since it was shown, is left. */
   async cleanBranches(items: readonly CleanCandidate[], confirmed: boolean): Promise<RepoOutcome[]> {
     if (!confirmed) throw new ApiError('needs_confirmation', 'deleting branches needs your confirmation');
     const now = await this.cleanCandidates();
@@ -217,6 +226,8 @@ export class Checkouts {
         this.#writes.run(c.repo, async (): Promise<RepoOutcome> => {
           const cur = still(c);
           if (!cur) return { repo: c.repo, ok: false, message: `${c.branch}: no longer merged or gone, left as it is` };
+          // A branch shown as merged that is gone now, or with more commits of its own: `-D` would lose what was not shown.
+          if (cur.why !== c.why || cur.unique !== c.unique) return { repo: c.repo, ok: false, message: `${c.branch}: changed since it was shown (now ${cur.why}), left as it is: look again` };
           const res = await this.#git(c.repo, ['branch', cur.why === 'merged' ? '-d' : '-D', '--', c.branch]);
           return { repo: c.repo, ok: res.code === 0, message: res.code === 0 ? `deleted ${c.branch}` : `${c.branch}: ${why(res)}` };
         })
