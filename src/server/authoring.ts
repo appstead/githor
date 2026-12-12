@@ -172,8 +172,10 @@ export class Authoring {
     if (into === branch) throw new ApiError('same_branch', `${branch} is the base itself`);
     const tip = await this.#sha(repo, `refs/heads/${branch}`);
     if (!tip) throw new ApiError('no_branch', `${repo} has no branch ${branch}`);
-    // Each fetched alone: a branch not on origin yet fails its own fetch only.
-    await Promise.all([into, branch].map((b) => this.#d.checkouts.git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${b}:refs/remotes/origin/${b}`], { timeoutMs: NETWORK_MS })));
+    // Each fetched alone, in the repository's turn to be written: a branch not on origin yet fails its own fetch only.
+    await this.#d.checkouts.write(repo, async () => {
+      for (const b of [into, branch]) await this.#d.checkouts.git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${b}:refs/remotes/origin/${b}`], { timeoutMs: NETWORK_MS });
+    });
     const baseRef = (await this.#sha(repo, `refs/remotes/origin/${into}`)) ? `refs/remotes/origin/${into}` : `refs/heads/${into}`;
     if (!(await this.#sha(repo, baseRef))) throw new ApiError('no_base', `${repo} has no branch ${into}, here or on origin`);
     const range = `${baseRef}..refs/heads/${branch}`;

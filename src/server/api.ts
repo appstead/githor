@@ -107,7 +107,9 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
       if (CONFIRMED_ACTIONS.includes(action)) confirmed(o, 'changing the pull request on GitHub');
       await checkouts.ensureRead();
       const local = checkouts.localOf(pr.owner, pr.repo);
-      return { message: await github.action({ pr, action, cwd: local ? checkouts.path(local) : null }) };
+      const act = () => github.action({ pr, action, cwd: local ? checkouts.path(local) : null });
+      // A checkout switches the branch of the user's working tree: a write to that repository like any other.
+      return { message: await (action === 'checkout' && local ? checkouts.write(local, act) : act()) };
     },
     scenarios: async () => agents.scenarios(),
     startAgent: async (p) => {

@@ -60,4 +60,5 @@ test('confirmed, each reaches its module; what changes nothing needs no confirma
   await handlers(deps).commit({ repo: 'api', paths: ['a.txt'], message: 'fix: a', push: false });
   await handlers(deps).prAction({ pr: PR, action: 'checkout' });
   assert.ok(calls.includes('authoring.commit') && calls.includes('github.action'));
+  assert.ok(calls.includes('checkouts.write'), "a checkout switches the user's branch in the repository's write queue");
 });
