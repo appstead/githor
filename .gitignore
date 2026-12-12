@@ -1,0 +1,5 @@
+AI_PERSONAL_RULES.local.md
+node_modules/
+dist/
+*.log
+.DS_Store

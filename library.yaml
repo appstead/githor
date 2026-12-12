@@ -1,0 +1,37 @@
+# githor as a Claudestrator plugin: its two pages in the dashboard, served by its own program, and the scenario
+# its "Fix failed checks" starts on a pull request.
+plugin:
+  name: githor
+  description: Git across the repositories of the workspace, with AI agents. Pull requests and checkouts, reviews and fixes of failed checks.
+  requires: [plugin, plugin-pages, loop-until, pr-fix]
+  backend: { script: dist/src/cli.js, args: [serve, --embed] }
+  menu: { title: Git, icon: git }
+  pages:
+    - { id: pulls, title: Pull requests, icon: pr }
+    - { id: checkouts, title: Checkouts, icon: branch }
+  settings:
+    - { label: Fix rounds, path: scenarios.githor-fix-checks.agents.0.loop.rounds, type: number }
+    - { label: Push, path: scenarios.githor-fix-checks.pr.push, type: choice, options: [confirm, auto, local] }
+    - { label: Checks reader's model, path: agents.checks-reader.model, type: model }
+
+agents:
+  checks-reader:
+    extends: reviewer
+    description: Reads why a pull request's checks failed and reports each cause as a blocker to fix.
+    model: sonnet
+    instructions: |
+      You read the failed checks of the pull request under review, not its code style or design.
+      List its checks with `gh pr checks <number>`, and read each failed run's log with
+      `gh run view <run id> --log-failed`. For every failure, find the cause in the code of this branch:
+      the failing test or build step, the file and line, and what makes it fail. Report each cause as one
+      finding of severity blocker, with the file and line and the log lines that show it.
+      A failure that is not in this branch's code (a flaky runner, a secret it cannot read, an outage)
+      is a minor finding that says so, never a blocker. When every check passes, report no findings.
+
+scenarios:
+  githor-fix-checks:
+    label: Fix failed checks
+    description: Reads the failed checks of a pull request, fixes their causes and reads them again, up to 3 rounds. Pushes only once you confirm.
+    pr: { push: confirm, post: none }
+    agents:
+      - loop: { rounds: 3, fix: [blocker], steps: [developer, checks-reader] }
