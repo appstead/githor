@@ -2,15 +2,8 @@
 // every component that shows it.
 import { useEffect, useState } from 'preact/hooks';
 
+import { EFFORTS, MODELS } from '../shared/agents';
 import type { AgentOptions, Effort } from '../shared/api';
-
-export const MODELS: [string, string][] = [
-  ['fable', 'Fable'],
-  ['opus', 'Opus'],
-  ['sonnet', 'Sonnet'],
-  ['haiku', 'Haiku'],
-];
-export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export interface Prefs {
   /** The agents' (review, fixes, conflicts, rebase). */
@@ -23,7 +16,7 @@ export interface Prefs {
 }
 
 const KEY = 'githor-agent-prefs';
-const model = (v: unknown, or: string): string => (typeof v === 'string' && MODELS.some(([id]) => id === v) ? v : or);
+const model = (v: unknown, or: string): string => (typeof v === 'string' && MODELS.some((m) => m.id === v) ? v : or);
 const effort = (v: unknown, or: Effort): Effort => (EFFORTS.includes(v as Effort) ? (v as Effort) : or);
 
 function load(): Prefs {

@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AgentOptions, CommitMessage, FileChange, FileKind, PrDescription, PrDraft, PrRef, Repo, RepoOutcome } from '../shared/api.js';
-import { ApiError, type Checkouts } from './checkouts.js';
+import type { Checkouts } from './checkouts.js';
+import { ApiError } from './errors.js';
 import { why } from './exec.js';
 import { checkRef, type GitHub } from './github.js';
 import { COMMIT_SYSTEM, commitPrompt, PR_SYSTEM, prPrompt } from './prompts.js';

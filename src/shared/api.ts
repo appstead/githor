@@ -215,7 +215,6 @@ export interface Methods {
   checkout: { params: { repo: string; branch: string }; result: RepoOutcome };
   deleteBranch: { params: { repo: string; branch: string; force: boolean; confirmed: boolean }; result: RepoOutcome & { unmerged?: boolean } };
   open: { params: { repo: string; app: OpenApp }; result: null };
-  openUrl: { params: { url: string }; result: null };
   accounts: { params: Record<string, never>; result: GhAccounts };
   switchAccount: { params: { host: string; login: string }; result: GhAccounts };
   pulls: { params: { tab: PrTab; refresh: boolean }; result: { counts: Record<PrTab, number>; total: number; items: PullRequest[]; owners: string[]; at: string } };

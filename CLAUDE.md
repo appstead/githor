@@ -48,7 +48,7 @@ Pull requests.
 
 ```
 src/cli.ts            githor [--root] [--port] [--no-open] | githor serve --embed (for Claudestrator)
-src/shared/           the API contract between server and page (types only)
+src/shared/           what server and page share: the API contract (types), the agents' models, the theme
 src/server/           http + token, exec (process runner), checkouts, github, agents, opener
 src/ui/               the page: Preact, one file per tab, styles.css with --gh-* tokens
 test/                 node:test, against fake runners and throwaway git repositories

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { readable } from '../src/server/claude.js';
 import { parseScenarios, parseStarted, parseTasks } from '../src/server/claudestrator.js';
 import { checkRef, failedRuns, parseSearch, searchQuery, tabSearch, TABS } from '../src/server/github.js';
-import { checkUrl, openCommand } from '../src/server/opener.js';
+import { openCommand } from '../src/server/opener.js';
 
 const node = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   number: 504,
@@ -43,13 +43,10 @@ test('search: a pull request with its review, checks, conflicts, labels and loca
   assert.deepEqual([bare.checks, bare.review, bare.merge, bare.author], ['none', 'none', 'unknown', 'ghost']);
 });
 
-test('pull request references and links are checked before they reach a command line', () => {
+test('pull request references are checked before they reach a command line', () => {
   assert.deepEqual(checkRef({ owner: 'acme', repo: 'api.v2', number: 3 }), { owner: 'acme', repo: 'api.v2', number: 3 });
   assert.throws(() => checkRef({ owner: 'acme; rm -rf', repo: 'api', number: 3 }), { code: 'bad_pr' });
   assert.throws(() => checkRef({ owner: 'acme', repo: 'api', number: -1 }), { code: 'bad_pr' });
-  assert.equal(checkUrl('https://github.com/acme/api/pull/3'), 'https://github.com/acme/api/pull/3');
-  assert.throws(() => checkUrl('file:///etc/passwd'), { code: 'bad_url' });
-  assert.throws(() => checkUrl('https://github.com.evil.example/x'), { code: 'bad_url' });
 });
 
 test('re-run: only the failed checks that are GitHub Actions runs, each run once', () => {

@@ -4,7 +4,7 @@ import http from 'node:http';
 import test from 'node:test';
 
 import type { Handlers } from '../src/server/api.js';
-import { ApiError } from '../src/server/checkouts.js';
+import { ApiError } from '../src/server/errors.js';
 import { serve } from '../src/server/http.js';
 import { tmp, write } from './helpers.js';
 

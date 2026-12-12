@@ -6,16 +6,16 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
+import { FIX_CHECKS_SCENARIO } from '../shared/agents.js';
 import type { AgentKind, AgentOptions, PrRef, Run, RunState, Scenario } from '../shared/api.js';
-import { ApiError, type Checkouts } from './checkouts.js';
+import type { Checkouts } from './checkouts.js';
 import { checkOptions, claudeArgs, EDIT_TOOLS, READ_TOOLS, readable, type Live, type Spawner } from './claude.js';
 import type { Claudestrator } from './claudestrator.js';
+import { ApiError } from './errors.js';
 import { why, type Runner } from './exec.js';
 import { checkRef, type GitHub, type PrDetails } from './github.js';
 import { conflictPrompt, fixChecksPrompt, rebasePrompt, reviewPrompt } from './prompts.js';
 
-/** The scenario githor's own library brings for failed checks; used when Claudestrator lists it. */
-export const FIX_CHECKS_SCENARIO = 'githor-fix-checks';
 /** How much of a run's log is kept: its end. */
 const LOG_KEEP = 1024 * 1024;
 

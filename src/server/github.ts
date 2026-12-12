@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { ChecksState, GhAccount, GhAccounts, MergeState, PrAction, PrRef, PrTab, PullRequest, ReviewState } from '../shared/api.js';
-import { ApiError } from './checkouts.js';
+import { ApiError } from './errors.js';
 import { why, type Runner } from './exec.js';
+import { arr, obj, str } from './narrow.js';
 
 export const TABS: readonly PrTab[] = ['assigned', 'review', 'mine', 'open', 'drafts'];
 
@@ -38,10 +39,6 @@ export function searchQuery(tabs: readonly PrTab[], shown: PrTab): string {
 export function tabSearch(tab: PrTab, scope: string): string {
   return ['is:pr', 'is:open', 'archived:false', scope, TAB_QUALIFIER[tab], 'sort:updated-desc'].filter(Boolean).join(' ');
 }
-
-const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 const REVIEW: Record<string, ReviewState> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' };
 const CHECKS: Record<string, ChecksState> = { SUCCESS: 'passing', FAILURE: 'failing', ERROR: 'failing', PENDING: 'pending', EXPECTED: 'pending' };

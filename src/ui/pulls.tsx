@@ -1,12 +1,13 @@
 // Pull requests: GitHub's search by role, filtered here; on each, agents and git actions.
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 
+import { EFFORTS, FIX_CHECKS_SCENARIO, MODELS } from '../shared/agents';
 import type { AgentKind, ChecksState, Effort, PrAction, PrTab, PullRequest, Scenario, Tools } from '../shared/api';
 import { call, openLink } from './api';
 import { accountChanged, AccountChip } from './account';
 import { DescribeDialog } from './authoring';
 import { ago, attempt, clock, confirm, copy, Icon, Menu, MenuItem, runStarted, toast } from './components';
-import { EFFORTS, MODELS, usePrefs, type Prefs } from './prefs';
+import { usePrefs, type Prefs } from './prefs';
 
 const TAB_NAMES: [PrTab, string][] = [
   ['assigned', 'Assigned to me'],
@@ -34,8 +35,6 @@ function ChecksBadge({ checks, merge }: { checks: ChecksState; merge: PullReques
     </span>
   );
 }
-
-const FIX_CHECKS_SCENARIO = 'githor-fix-checks';
 
 function AgentsMenu({ pr, tools, scenarios, prefs, setPrefs }: { pr: PullRequest; tools: Tools; scenarios: Scenario[]; prefs: Prefs; setPrefs: (p: Prefs) => void }) {
   const engine = tools.claudestrator !== null;
@@ -112,9 +111,9 @@ function AgentsMenu({ pr, tools, scenarios, prefs, setPrefs }: { pr: PullRequest
             <div class="field">
               <label>Model</label>
               <select class="input" value={prefs.model} onChange={(e) => setPrefs({ ...prefs, model: e.currentTarget.value })} title="For Claude Code run by githor; Claudestrator's scenarios set their own">
-                {MODELS.map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
+                {MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
                   </option>
                 ))}
               </select>

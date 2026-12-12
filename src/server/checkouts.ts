@@ -4,16 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { Branch, Changes, CleanCandidate, Remote, Repo, RepoOutcome } from '../shared/api.js';
+import { ApiError } from './errors.js';
 import { KeyedQueue, limit, why, type Runner } from './exec.js';
-
-export class ApiError extends Error {
-  constructor(
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
 
 const NETWORK_MS = 120_000;
 

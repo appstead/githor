@@ -2,14 +2,14 @@
 import type { AgentKind, AgentOptions, CleanCandidate, Method, Methods, OpenApp, PrAction, PrRef, PrTab, Tools } from '../shared/api.js';
 import type { Agents } from './agents.js';
 import type { Authoring } from './authoring.js';
-import { ApiError, type Checkouts } from './checkouts.js';
+import type { Checkouts } from './checkouts.js';
+import { ApiError } from './errors.js';
 import type { GitHub } from './github.js';
 import { TABS } from './github.js';
+import { obj } from './narrow.js';
 import type { Opener } from './opener.js';
 
 export type Handlers = { [M in Method]: (params: unknown) => Promise<Methods[M]['result']> };
-
-const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 function str(p: Record<string, unknown>, key: string): string {
   const v = p[key];
@@ -86,7 +86,6 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
       await opener.open({ app: oneOf(o, 'app', OPEN_APPS), dir: checkouts.path(str(o, 'repo')) });
       return null;
     },
-    openUrl: async (p) => (await opener.url(str(obj(p), 'url')), null),
     pulls: async (p) => {
       const o = obj(p);
       await checkouts.ensureRead();

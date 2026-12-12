@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import type { Method, Reply } from '../shared/api.js';
 import type { Handlers } from './api.js';
-import { ApiError } from './checkouts.js';
+import { ApiError } from './errors.js';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' };
 const MAX_BODY = 1024 * 1024;

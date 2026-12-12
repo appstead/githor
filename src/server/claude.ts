@@ -1,8 +1,10 @@
 // Claude Code run by githor itself (`claude -p`), its stream-json read into lines a person can follow.
 import { spawn } from 'node:child_process';
 
-import type { AgentOptions, Effort } from '../shared/api.js';
+import { EFFORTS, MODELS } from '../shared/agents.js';
+import type { AgentOptions } from '../shared/api.js';
 import { QUIET_ENV } from './exec.js';
+import { obj } from './narrow.js';
 
 /** A program that runs for a while, its output read line by line as it comes. */
 export interface Live {
@@ -52,14 +54,6 @@ export function processSpawner(): Spawner {
   };
 }
 
-export const MODELS: readonly { id: string; label: string }[] = [
-  { id: 'fable', label: 'Fable' },
-  { id: 'opus', label: 'Opus' },
-  { id: 'sonnet', label: 'Sonnet' },
-  { id: 'haiku', label: 'Haiku' },
-];
-export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-
 export function checkOptions(o: AgentOptions): AgentOptions {
   if (!MODELS.some((m) => m.id === o.model) || !EFFORTS.includes(o.effort)) throw new Error(`unknown model or effort: ${o.model}, ${o.effort}`);
   return o;
@@ -73,8 +67,6 @@ export const EDIT_TOOLS = [...READ_TOOLS, 'Edit', 'Write', 'MultiEdit', 'Bash(gi
 export function claudeArgs({ prompt, options, tools }: { prompt: string; options: AgentOptions; tools: readonly string[] }): string[] {
   return ['-p', prompt, '--model', options.model, '--effort', options.effort, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', tools.join(',')];
 }
-
-const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 function toolLine(input: Record<string, unknown>): string {
   const first = ['command', 'file_path', 'pattern', 'path'].map((k) => input[k]).find((v) => typeof v === 'string');
