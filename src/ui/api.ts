@@ -2,8 +2,11 @@
 import type { Method, Methods, Reply } from '../shared/api';
 
 const params = new URLSearchParams(location.search);
-const token = params.get('token') ?? sessionStorage.getItem('githor-token') ?? '';
-if (params.has('token')) {
+// githor opens the page with the token in the fragment, which no request carries; Claudestrator's frame has it in the query.
+const fragment = new URLSearchParams(location.hash.slice(1));
+const given = fragment.get('token') ?? params.get('token');
+const token = given ?? sessionStorage.getItem('githor-token') ?? '';
+if (given !== null) {
   // Kept for reloads, and out of the address bar, history and screenshots.
   sessionStorage.setItem('githor-token', token);
   params.delete('token');

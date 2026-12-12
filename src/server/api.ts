@@ -2,14 +2,14 @@
 import type { AgentKind, AgentOptions, CleanCandidate, Method, Methods, OpenApp, PrAction, PrRef, PrTab, Tools } from '../shared/api.js';
 import type { Agents } from './agents.js';
 import type { Authoring } from './authoring.js';
-import { ApiError, type Checkouts } from './checkouts.js';
+import type { Checkouts } from './checkouts.js';
+import { ApiError } from './errors.js';
 import type { GitHub } from './github.js';
 import { TABS } from './github.js';
+import { obj } from './narrow.js';
 import type { Opener } from './opener.js';
 
 export type Handlers = { [M in Method]: (params: unknown) => Promise<Methods[M]['result']> };
-
-const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 function str(p: Record<string, unknown>, key: string): string {
   const v = p[key];
@@ -17,6 +17,11 @@ function str(p: Record<string, unknown>, key: string): string {
   return v;
 }
 const bool = (p: Record<string, unknown>, key: string): boolean => p[key] === true;
+/** What cannot be undone runs only with the page's `confirmed: true`: refused here, before any module is asked. */
+function confirmed(p: Record<string, unknown>, what: string): true {
+  if (p['confirmed'] !== true) throw new ApiError('needs_confirmation', `${what} needs your confirmation`);
+  return true;
+}
 /** A text the page wrote (a message, a description): may be long, and empty when `empty`. */
 function text(p: Record<string, unknown>, key: string, { max, empty = false }: { max: number; empty?: boolean }): string {
   const v = p[key];
@@ -44,7 +49,9 @@ function candidates(v: unknown): CleanCandidate[] {
   if (!Array.isArray(v) || v.length > 1000) throw new ApiError('bad_params', 'items is not a list');
   return v.map((i) => {
     const p = obj(i);
-    return { repo: str(p, 'repo'), branch: str(p, 'branch'), why: oneOf(p, 'why', ['merged', 'gone'] as const) };
+    const unique = p['unique'];
+    if (unique !== null && !(Number.isInteger(unique) && (unique as number) >= 0)) throw new ApiError('bad_params', 'unique is not a count');
+    return { repo: str(p, 'repo'), branch: str(p, 'branch'), why: oneOf(p, 'why', ['merged', 'gone'] as const), unique: unique as number | null };
   });
 }
 
@@ -74,11 +81,11 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
     updateRepo: async (p) => checkouts.updateRepo(str(obj(p), 'repo')),
     updateMain: async () => checkouts.updateMain(),
     cleanCandidates: async () => checkouts.cleanCandidates(),
-    cleanBranches: async (p) => checkouts.cleanBranches(candidates(obj(p)['items']), bool(obj(p), 'confirmed')),
+    cleanBranches: async (p) => checkouts.cleanBranches(candidates(obj(p)['items']), confirmed(obj(p), 'deleting branches')),
     checkout: async (p) => checkouts.checkout(str(obj(p), 'repo'), str(obj(p), 'branch')),
     deleteBranch: async (p) => {
       const o = obj(p);
-      return checkouts.deleteBranch({ repo: str(o, 'repo'), branch: str(o, 'branch'), force: bool(o, 'force'), confirmed: bool(o, 'confirmed') });
+      return checkouts.deleteBranch({ repo: str(o, 'repo'), branch: str(o, 'branch'), force: bool(o, 'force'), confirmed: confirmed(o, 'deleting a branch') });
     },
     open: async (p) => {
       const o = obj(p);
@@ -86,7 +93,6 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
       await opener.open({ app: oneOf(o, 'app', OPEN_APPS), dir: checkouts.path(str(o, 'repo')) });
       return null;
     },
-    openUrl: async (p) => (await opener.url(str(obj(p), 'url')), null),
     pulls: async (p) => {
       const o = obj(p);
       await checkouts.ensureRead();
@@ -98,10 +104,12 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
       const o = obj(p);
       const pr = prRef(o['pr']);
       const action = oneOf(o, 'action', PR_ACTIONS);
-      if (CONFIRMED_ACTIONS.includes(action) && !bool(o, 'confirmed')) throw new ApiError('needs_confirmation', 'this changes the pull request on GitHub: confirm it');
+      if (CONFIRMED_ACTIONS.includes(action)) confirmed(o, 'changing the pull request on GitHub');
       await checkouts.ensureRead();
       const local = checkouts.localOf(pr.owner, pr.repo);
-      return { message: await github.action({ pr, action, cwd: local ? checkouts.path(local) : null }) };
+      const act = () => github.action({ pr, action, cwd: local ? checkouts.path(local) : null });
+      // A checkout switches the branch of the user's working tree: a write to that repository like any other.
+      return { message: await (action === 'checkout' && local ? checkouts.write(local, act) : act()) };
     },
     scenarios: async () => agents.scenarios(),
     startAgent: async (p) => {
@@ -112,7 +120,7 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
     runs: async () => agents.list(),
     runLog: async (p) => agents.log(str(obj(p), 'id'), Number(obj(p)['from']) || 0),
     stopRun: async (p) => (await agents.stop(str(obj(p), 'id')), null),
-    pushRun: async (p) => agents.push(str(obj(p), 'id'), bool(obj(p), 'confirmed')),
+    pushRun: async (p) => agents.push(str(obj(p), 'id'), confirmed(obj(p), 'pushing')),
     dismissRun: async (p) => (agents.dismiss(str(obj(p), 'id')), null),
     accounts: async () => github.accounts(),
     switchAccount: async (p) => {
@@ -126,7 +134,8 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
     },
     commit: async (p) => {
       const o = obj(p);
-      return authoring.commit({ repo: str(o, 'repo'), paths: paths(o['paths']), message: text(o, 'message', { max: 20_000 }), push: bool(o, 'push'), confirmed: bool(o, 'confirmed') });
+      const push = bool(o, 'push');
+      return authoring.commit({ repo: str(o, 'repo'), paths: paths(o['paths']), message: text(o, 'message', { max: 20_000 }), push, confirmed: push ? confirmed(o, 'pushing') : bool(o, 'confirmed') });
     },
     prDraft: async (p) => {
       const o = obj(p);
@@ -134,12 +143,12 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
     },
     createPr: async (p) => {
       const o = obj(p);
-      return authoring.createPr({ repo: str(o, 'repo'), branch: str(o, 'branch'), base: str(o, 'base'), title: text(o, 'title', { max: 300 }), body: text(o, 'body', { max: 65_000, empty: true }), draft: bool(o, 'draft'), confirmed: bool(o, 'confirmed') });
+      return authoring.createPr({ repo: str(o, 'repo'), branch: str(o, 'branch'), base: str(o, 'base'), title: text(o, 'title', { max: 300 }), body: text(o, 'body', { max: 65_000, empty: true }), draft: bool(o, 'draft'), confirmed: confirmed(o, 'creating a pull request (it pushes the branch)') });
     },
     describePr: async (p) => authoring.describePr({ pr: prRef(obj(p)['pr']), options: options(obj(p)['options']) }),
     updatePr: async (p) => {
       const o = obj(p);
-      return authoring.updatePr({ pr: prRef(o['pr']), title: text(o, 'title', { max: 300 }), body: text(o, 'body', { max: 65_000, empty: true }), confirmed: bool(o, 'confirmed') });
+      return authoring.updatePr({ pr: prRef(o['pr']), title: text(o, 'title', { max: 300 }), body: text(o, 'body', { max: 65_000, empty: true }), confirmed: confirmed(o, 'changing a pull request on GitHub') });
     },
     rebase: async (p) => {
       const o = obj(p);

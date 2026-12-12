@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { ChecksState, GhAccount, GhAccounts, MergeState, PrAction, PrRef, PrTab, PullRequest, ReviewState } from '../shared/api.js';
-import { ApiError } from './checkouts.js';
+import { ApiError } from './errors.js';
 import { why, type Runner } from './exec.js';
+import { arr, obj, str } from './narrow.js';
 
 export const TABS: readonly PrTab[] = ['assigned', 'review', 'mine', 'open', 'drafts'];
 
@@ -20,6 +21,11 @@ const TAB_QUALIFIER: Record<PrTab, string> = {
 
 /** GitHub's search returns at most this many per request; the page says when there are more. */
 const PAGE = 100;
+/** Of failed checks an agent reads the end of each run's log, for a few runs, and never more than `LOGS_KEEP` in all. */
+const LOG_RUNS = 5;
+const RUN_LOG_LINES = 300;
+const RUN_LOG_KEEP = 20_000;
+export const LOGS_KEEP = 100_000;
 
 const PR_FIELDS = `... on PullRequest {
   number title url isDraft updatedAt headRefName baseRefName mergeable reviewDecision isCrossRepository
@@ -38,10 +44,6 @@ export function searchQuery(tabs: readonly PrTab[], shown: PrTab): string {
 export function tabSearch(tab: PrTab, scope: string): string {
   return ['is:pr', 'is:open', 'archived:false', scope, TAB_QUALIFIER[tab], 'sort:updated-desc'].filter(Boolean).join(' ');
 }
-
-const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 const REVIEW: Record<string, ReviewState> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' };
 const CHECKS: Record<string, ChecksState> = { SUCCESS: 'passing', FAILURE: 'failing', ERROR: 'failing', PENDING: 'pending', EXPECTED: 'pending' };
@@ -348,7 +350,10 @@ export class GitHub {
     const { owner, repo, number } = checkRef(pr);
     const R = ['-R', `${owner}/${repo}`];
     const runs = failedRuns(await this.#checksAnyway(String(number), R));
-    const logs = await Promise.all(runs.map(async (id) => (await this.#gh(['run', 'view', id, '--log-failed', ...R], { timeoutMs: 120_000 })).stdout.split('\n').slice(-300).join('\n')));
-    return logs.join('\n\n');
+    const logs = await Promise.all(
+      runs.slice(0, LOG_RUNS).map(async (id) => (await this.#gh(['run', 'view', id, '--log-failed', ...R], { timeoutMs: 120_000 })).stdout.split('\n').slice(-RUN_LOG_LINES).join('\n').slice(-RUN_LOG_KEEP))
+    );
+    const more = runs.length > LOG_RUNS ? [`(${runs.length - LOG_RUNS} more failed runs left out)`] : [];
+    return [...more, ...logs].join('\n\n').slice(0, LOGS_KEEP);
   }
 }

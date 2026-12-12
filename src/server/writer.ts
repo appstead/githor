@@ -2,7 +2,7 @@
 // settings, no MCP servers, no saved session: the prompt (on stdin) holds all it reads, and the answer is JSON of the
 // schema asked for. A call costs a fraction of a cent, not the agent's whole system prompt.
 import type { AgentOptions, CommitMessage, PrText } from '../shared/api.js';
-import { ApiError } from './checkouts.js';
+import { ApiError } from './errors.js';
 import { checkOptions } from './claude.js';
 import { why, type Runner } from './exec.js';
 

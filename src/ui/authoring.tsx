@@ -3,10 +3,11 @@
 // and only your button commits, pushes or publishes.
 import { useEffect, useMemo, useState } from 'preact/hooks';
 
+import { EFFORTS, MODELS } from '../shared/agents';
 import type { FileChange, PrDraft, PullRequest, Repo } from '../shared/api';
 import { call, openLink } from './api';
 import { attempt, confirm, Dialog, Icon, toast } from './components';
-import { EFFORTS, MODELS, usePrefs } from './prefs';
+import { usePrefs } from './prefs';
 
 /** The model that writes, next to the button that asks it. */
 function WriterPicker() {
@@ -14,9 +15,9 @@ function WriterPicker() {
   return (
     <span class="row writer-picker" title="The model and effort Claude Code writes with: one answer, so a quick one does">
       <select class="input sm" aria-label="Model" value={prefs.writer.model} onChange={(e) => setPrefs({ ...prefs, writer: { ...prefs.writer, model: e.currentTarget.value } })}>
-        {MODELS.map(([id, label]) => (
-          <option key={id} value={id}>
-            {label}
+        {MODELS.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
           </option>
         ))}
       </select>

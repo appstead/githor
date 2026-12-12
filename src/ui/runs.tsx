@@ -75,12 +75,23 @@ export function Runs() {
 
   useEffect(() => {
     let stop = false;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // Often while a run works or waits for its push, seldom otherwise, and never in a hidden tab (each read may ask
+    // Claudestrator for its tasks).
     const load = async (): Promise<void> => {
-      const r = await call('runs', {}).catch(() => null);
-      if (!stop && r) setRuns(r);
+      clearTimeout(t);
+      if (stop) return;
+      const r = document.visibilityState === 'visible' ? await call('runs', {}).catch(() => null) : null;
+      if (stop) return;
+      if (r) setRuns(r);
+      const busy = (r ?? []).some((x) => x.state === 'running' || x.state === 'awaiting-push');
+      t = setTimeout(() => void load(), busy ? 2000 : 15_000);
+    };
+    const shown = (): void => {
+      if (document.visibilityState === 'visible') void load();
     };
     void load();
-    const t = setInterval(() => void load(), 2000);
+    document.addEventListener('visibilitychange', shown);
     const off = runStarted.on((id) => {
       setOpen(true);
       setWatched(id);
@@ -88,7 +99,8 @@ export function Runs() {
     });
     return () => {
       stop = true;
-      clearInterval(t);
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', shown);
       off();
     };
   }, []);
@@ -103,7 +115,7 @@ export function Runs() {
           title: `Replace ${r.branch?.name ?? 'the branch'} on origin?`,
           body: (
             <>
-              <p>The rebased branch replaces the one on origin (a forced push with a lease: refused if anyone pushed to it since). Whoever has it checked out will need to reset to it.</p>
+              <p>The rebased branch replaces the one on origin. Every commit origin had on it is rebased here, so none is dropped; the forced push carries a lease and is refused if anyone pushed to it since. Whoever has it checked out will need to reset to it.</p>
               <pre>{r.pending ?? ''}</pre>
             </>
           ),

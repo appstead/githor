@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { Scenario } from '../shared/api.js';
-import { ApiError } from './checkouts.js';
+import { ApiError } from './errors.js';
 import { why, type Runner } from './exec.js';
+import { obj, str } from './narrow.js';
 
 export interface ClaudestratorCli {
   command: string;
@@ -32,9 +33,6 @@ export async function findClaudestrator({ env, root }: { env: NodeJS.ProcessEnv;
   }
   return null;
 }
-
-const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 export function parseScenarios(json: unknown): Scenario[] {
   return (Array.isArray(json) ? json : []).flatMap((s): Scenario[] => {

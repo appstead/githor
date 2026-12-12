@@ -123,7 +123,8 @@ function Branches({ repo, at, onChanged }: { repo: Repo; at: string; onChanged: 
 }
 
 function CleanDialog({ items, onClose, onDone }: { items: CleanCandidate[]; onClose: () => void; onDone: () => void }) {
-  const [picked, setPicked] = useState(() => new Set(items.filter((i) => i.why === 'merged').map((i) => `${i.repo}\t${i.branch}`)));
+  // Ticked: what deleting loses nothing of. A gone branch with commits only on it waits for your tick.
+  const [picked, setPicked] = useState(() => new Set(items.filter((i) => i.why === 'merged' || i.unique === 0).map((i) => `${i.repo}\t${i.branch}`)));
   const [busy, setBusy] = useState(false);
   const key = (i: CleanCandidate): string => `${i.repo}\t${i.branch}`;
   const toggle = (i: CleanCandidate): void => {
@@ -157,7 +158,7 @@ function CleanDialog({ items, onClose, onDone }: { items: CleanCandidate[]; onCl
       {items.length ? (
         <>
           <p>
-            <b>Merged</b> branches are in their default branch: nothing is lost. <b>Gone</b> ones lost their upstream (usually a squash-merged pull request); commits only on them would be lost, so they are not ticked.
+            <b>Merged</b> branches are in their default branch: nothing is lost. <b>Gone</b> ones lost their upstream (usually a squash-merged pull request); the commits whose change is in no commit of the default branch are counted, and would be lost: such a branch is not ticked.
           </p>
           <ul class="pick-list">
             {items.map((i) => (
@@ -166,7 +167,8 @@ function CleanDialog({ items, onClose, onDone }: { items: CleanCandidate[]; onCl
                   <input type="checkbox" checked={picked.has(key(i))} onChange={() => toggle(i)} />
                   <span class="faint">{i.repo}</span>
                   <span class="mono">{i.branch}</span>
-                  <span class={`badge plain ${i.why === 'merged' ? 'ok' : 'warn'}`}>{i.why}</span>
+                  <span class={`badge plain ${i.why === 'merged' || i.unique === 0 ? 'ok' : 'warn'}`}>{i.why}</span>
+                  {i.why === 'gone' && <span class="small muted">{i.unique === null ? 'its own commits: unknown' : i.unique === 0 ? 'nothing only here' : `${i.unique} commit${i.unique === 1 ? '' : 's'} only here`}</span>}
                 </label>
               </li>
             ))}

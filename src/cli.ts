@@ -11,9 +11,8 @@ import { Agents } from './server/agents.js';
 import { Authoring } from './server/authoring.js';
 import { handlers } from './server/api.js';
 import { Checkouts } from './server/checkouts.js';
-import { processSpawner } from './server/claude.js';
 import { Claudestrator, findClaudestrator } from './server/claudestrator.js';
-import { processRunner } from './server/exec.js';
+import { processRunner, processSpawner } from './server/exec.js';
 import { GitHub } from './server/github.js';
 import { serve } from './server/http.js';
 import { Opener } from './server/opener.js';
@@ -75,6 +74,8 @@ async function main(): Promise<number> {
   const agents = new Agents({ runner, spawner: processSpawner(), checkouts, github, claudestrator, claude: process.env['GITHOR_CLAUDE'] || 'claude' });
   const opener = new Opener(runner);
   const authoring = new Authoring({ checkouts, github, writer: new Writer({ runner, claude: process.env['GITHOR_CLAUDE'] || 'claude' }) });
+  const log = (l: string): void => void process.stderr.write(`${l}\n`);
+  void agents.sweep().catch((e: unknown) => log(`githor.sweep: ${e instanceof Error ? e.message : String(e)}`));
 
   let tools: { at: number; value: Promise<Tools> } | null = null;
   const readTools = async (): Promise<Tools> => {
@@ -92,9 +93,16 @@ async function main(): Promise<number> {
     uiDir: path.join(here, '..', 'ui'),
     token,
     port: args.port,
-    log: (l) => process.stderr.write(`${l}\n`),
+    log,
   });
-  const stop = (): void => void server.close().then(() => process.exit(0));
+  let stopping = false;
+  const stop = (): void => {
+    if (stopping) return;
+    stopping = true;
+    // The agents' programs end and their worktrees go with githor; one that will not end in time is the next sweep's.
+    const ended = Promise.race([agents.shutdown(), new Promise<void>((done) => setTimeout(done, 10_000).unref())]);
+    void ended.then(() => server.close()).finally(() => process.exit(0));
+  };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
@@ -104,12 +112,20 @@ async function main(): Promise<number> {
     process.stdin.resume();
     return -1;
   }
-  const url = `http://127.0.0.1:${server.port}/?token=${token}`;
-  process.stdout.write(`githor: ${args.root}\n${url}\n`);
-  if (args.open) {
-    const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-    void runner.run(cmd, [url], { cwd: args.root, timeoutMs: 15_000 });
+  // The token rides in the fragment: a browser sends it in no request and no Referer, and the page removes it.
+  const page = `http://127.0.0.1:${server.port}/`;
+  const url = `${page}#token=${token}`;
+  process.stdout.write(`githor: ${args.root}\n`);
+  if (!args.open) {
+    process.stdout.write(`${url}\n`);
+    return -1;
   }
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  void runner.run(cmd, [url], { cwd: args.root, timeoutMs: 15_000 }).then((r) => {
+    // explorer exits with 1 after it opened the page all the same.
+    const opened = r.code === 0 || (cmd === 'explorer' && r.code === 1);
+    process.stdout.write(opened ? `opened in your browser: ${page}\n` : `could not open a browser: open ${url}\n`);
+  });
   return -1;
 }
 

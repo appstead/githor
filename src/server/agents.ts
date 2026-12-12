@@ -3,35 +3,46 @@
 // a worktree of its own (outside the repository: Claude Code writes nothing under `.git`), commits what it changed and
 // pushes only when the page confirms.
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { FIX_CHECKS_SCENARIO } from '../shared/agents.js';
 import type { AgentKind, AgentOptions, PrRef, Run, RunState, Scenario } from '../shared/api.js';
-import { ApiError, type Checkouts } from './checkouts.js';
-import { checkOptions, claudeArgs, EDIT_TOOLS, READ_TOOLS, readable, type Live, type Spawner } from './claude.js';
+import type { Checkouts } from './checkouts.js';
+import { checkOptions, claudeArgs, EDIT_TOOLS, READ_TOOLS, readable } from './claude.js';
 import type { Claudestrator } from './claudestrator.js';
-import { why, type Runner } from './exec.js';
+import { ApiError } from './errors.js';
+import { why, type RunOptions, type RunResult, type Runner, type Spawner } from './exec.js';
 import { checkRef, type GitHub, type PrDetails } from './github.js';
 import { conflictPrompt, fixChecksPrompt, rebasePrompt, reviewPrompt } from './prompts.js';
+import { clip } from './writer.js';
 
-/** The scenario githor's own library brings for failed checks; used when Claudestrator lists it. */
-export const FIX_CHECKS_SCENARIO = 'githor-fix-checks';
 /** How much of a run's log is kept: its end. */
 const LOG_KEEP = 1024 * 1024;
+/** Finished runs kept for the page; older ones are forgotten, their logs with them. */
+const KEEP_FINISHED = 50;
+/** How long Claude Code may work on one step before it is stopped. */
+const AGENT_MS = 60 * 60_000;
+const NETWORK_MS = 120_000;
+/** What a review is given of the diff: a big pull request whole, not every line of a generated file. */
+const REVIEW_DIFF_KEEP = 200_000;
 
-interface Worktree {
-  /** The checkout it belongs to, and the worktree's folder. */
-  repoDir: string;
-  dir: string;
-}
+/** Where a run works: a worktree of a checkout, or a plain empty folder (a review with no checkout). */
+type Workdir = { kind: 'worktree'; repo: string; repoDir: string; dir: string } | { kind: 'folder'; dir: string };
 
 interface Entry {
   run: Run;
   log: string;
   /** Characters dropped from the log's start: offsets the page holds stay valid. */
   dropped: number;
-  live: Live | null;
-  worktree: Worktree | null;
+  /** Stops the program the run runs now, and every step after it. */
+  abort: AbortController;
+  /** The run's work (or its push): settled once nothing of it runs any more. */
+  task: Promise<void>;
+  /** Its end: the work settled and its folder removed. */
+  finished: Promise<void> | null;
+  workdir: Workdir | null;
   /** The branch a push goes to. */
   head: string;
   /** For a forced push: what the branch on origin must still be. */
@@ -42,16 +53,40 @@ export interface AgentsDeps {
   runner: Runner;
   spawner: Spawner;
   checkouts: Pick<Checkouts, 'root' | 'localOf' | 'repo' | 'path' | 'write'>;
-  github: Pick<GitHub, 'view' | 'failedLogs'>;
+  github: Pick<GitHub, 'view' | 'failedLogs' | 'forWriting'>;
   claudestrator: Pick<Claudestrator, 'scenarios' | 'start' | 'tasks' | 'stop'> | null;
   /** The `claude` command. */
   claude: string;
   /**
-   * Where the worktrees go: outside the repository, since Claude Code will not write under a `.git` folder. Default:
-   * `githor-worktrees` in the system's temporary folder (the user's own on macOS).
+   * Where the worktrees go, each process's in a folder of its own (`<pid>`): outside the repository, since Claude Code
+   * will not write under a `.git` folder. Default: `githor-worktrees` in the system's temporary folder.
    */
   worktrees?: string;
+  /** How long Claude Code may work on one step; default an hour. */
+  agentTimeoutMs?: number;
   now?: () => Date;
+}
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** A folder only this user may enter: made so, or refused when it is a link or someone else's. */
+export async function privateDir({ dir, uid = process.getuid?.() }: { dir: string; uid?: number | undefined }): Promise<void> {
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+  const s = await fs.promises.lstat(dir);
+  if (!s.isDirectory()) throw new ApiError('unsafe_worktrees', `${dir} is not a folder: githor puts no worktree there`);
+  if (uid === undefined) return;
+  if (s.uid !== uid) throw new ApiError('unsafe_worktrees', `${dir} belongs to another user: githor puts no worktree there`);
+  if (s.mode & 0o077) await fs.promises.chmod(dir, 0o700);
+}
+
+/** A process that still runs (EPERM: it does, as another user's). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 export class Agents {
@@ -59,10 +94,41 @@ export class Agents {
   readonly #now: () => Date;
   readonly #runs = new Map<string, Entry>();
   #polled = 0;
+  #home: Promise<string> | null = null;
 
   constructor(deps: AgentsDeps) {
     this.#d = deps;
     this.#now = deps.now ?? (() => new Date());
+  }
+
+  get #base(): string {
+    return this.#d.worktrees ?? path.join(os.tmpdir(), 'githor-worktrees');
+  }
+
+  /** This process's folder of worktrees, in a base folder closed to other users. */
+  #folderOfRuns(): Promise<string> {
+    this.#home ??= (async () => {
+      await privateDir({ dir: this.#base });
+      const mine = path.join(this.#base, String(process.pid));
+      await fs.promises.mkdir(mine, { recursive: true, mode: 0o700 });
+      return mine;
+    })().catch((err: unknown) => {
+      this.#home = null;
+      throw err;
+    });
+    return this.#home;
+  }
+
+  /**
+   * Removes the worktrees of githor processes that are gone (a crash, a kill): their folders; git forgets them at the
+   * next prune of their repository. Those of a githor that still runs (another window, Claudestrator's) are left.
+   */
+  async sweep(): Promise<void> {
+    const entries = await fs.promises.readdir(this.#base, { withFileTypes: true }).catch(() => []);
+    if (!entries.length) return;
+    await privateDir({ dir: this.#base });
+    const dead = entries.filter((d) => d.isDirectory() && /^\d+$/.test(d.name) && Number(d.name) !== process.pid && !alive(Number(d.name)));
+    await Promise.all(dead.map((d) => fs.promises.rm(path.join(this.#base, d.name), { recursive: true, force: true })));
   }
 
   async scenarios(): Promise<Scenario[]> {
@@ -80,16 +146,22 @@ export class Agents {
     const local = this.#d.checkouts.localOf(pr.owner, pr.repo);
     if (kind !== 'review' && !local) throw new ApiError('no_checkout', `no checkout of ${pr.owner}/${pr.repo} under ${this.#d.checkouts.root}: clone it there first`);
     const e = this.#entry({ kind, engine: 'claude', head: details.head, pr: { ...pr, title: details.title, url: details.url } });
-    const cwd = local ? path.join(this.#d.checkouts.root, local) : this.#d.checkouts.root;
-    void this.#direct(e, { cwd, pr, details, options }).catch((err: unknown) => this.#end(e, 'failed', err instanceof Error ? err.message : String(err)));
+    this.#launch(e, () => (kind === 'review' ? this.#review(e, { local, pr, details, options }) : this.#direct(e, { repo: local!, pr, details, options })));
     return e.run;
   }
 
   #entry({ kind, engine, head, pr, branch }: { kind: AgentKind; engine: Run['engine']; head: string } & Pick<Run, 'pr' | 'branch'>): Entry {
     const run: Run = { id: randomUUID().slice(0, 8), kind, engine, ...(pr && { pr }), ...(branch && { branch }), state: 'running', status: 'starting', startedAt: this.#now().toISOString() };
-    const e: Entry = { run, log: '', dropped: 0, live: null, worktree: null, head, lease: null };
+    const e: Entry = { run, log: '', dropped: 0, abort: new AbortController(), task: Promise.resolve(), finished: null, workdir: null, head, lease: null };
     this.#runs.set(run.id, e);
     return e;
+  }
+
+  /** Runs the work on its own; a failure ends the run with its reason (a stopped run stays stopped). */
+  #launch(e: Entry, work: () => Promise<void>): void {
+    e.task = Promise.resolve()
+      .then(work)
+      .catch((err: unknown) => this.#end(e, 'failed', message(err)));
   }
 
   async #startTask({ pr, kind, details, scenario }: { pr: PrRef; kind: AgentKind; details: PrDetails; scenario: string }): Promise<Run> {
@@ -114,47 +186,87 @@ export class Agents {
     if (e.run.state !== 'running' && e.run.state !== 'awaiting-push') return;
     e.run.state = state;
     e.run.status = status;
-    if (state !== 'awaiting-push') e.run.endedAt = this.#now().toISOString();
+    if (state === 'awaiting-push') return this.#say(e, `· ${status}`);
+    e.run.endedAt = this.#now().toISOString();
     this.#say(e, state === 'failed' ? `✗ ${status}` : `· ${status}`);
-    if (state !== 'awaiting-push') void this.#cleanup(e);
+    void this.#finish(e);
+    this.#forgetOld();
   }
 
-  async #git(cwd: string, args: readonly string[], timeoutMs = 120_000): Promise<string> {
-    const r = await this.#d.runner.run('git', args, { cwd, timeoutMs });
+  /** The folder is removed once the work has settled: never under a program that is still ending. */
+  #finish(e: Entry): Promise<void> {
+    e.finished ??= (async () => {
+      await e.task;
+      await this.#cleanup(e);
+    })();
+    return e.finished;
+  }
+
+  #forgetOld(): void {
+    const ended = [...this.#runs.values()].filter((x) => x.run.state === 'done' || x.run.state === 'failed' || x.run.state === 'stopped');
+    for (const x of ended.slice(0, Math.max(ended.length - KEEP_FINISHED, 0))) this.#runs.delete(x.run.id);
+  }
+
+  /** A program of the run: not started once the run is stopped, and ended when it is. */
+  async #run(e: Entry, cmd: string, args: readonly string[], opts: RunOptions): Promise<RunResult> {
+    e.abort.signal.throwIfAborted();
+    const r = await this.#d.runner.run(cmd, args, { ...opts, signal: e.abort.signal });
+    e.abort.signal.throwIfAborted();
+    return r;
+  }
+
+  async #git(e: Entry, cwd: string, args: readonly string[], more: Omit<RunOptions, 'cwd' | 'signal'> = {}): Promise<string> {
+    const r = await this.#run(e, 'git', args, { cwd, timeoutMs: NETWORK_MS, ...more });
     if (r.code !== 0) throw new ApiError('git_failed', `git ${args[0] ?? ''}: ${why(r)}`);
     return r.stdout;
   }
 
-  async #direct(e: Entry, { cwd, pr, details, options }: { cwd: string; pr: PrRef; details: PrDetails; options: AgentOptions }): Promise<void> {
-    const { kind } = e.run;
-    if (kind === 'review') {
-      const code = await this.#claude(e, { cwd, prompt: reviewPrompt(details), options, tools: READ_TOOLS });
-      return this.#end(e, code === 0 ? 'done' : 'failed', code === 0 ? 'reviewed: the report is in the log' : `Claude Code ended with ${code}`);
-    }
-    const wt = await this.#worktree(e, { repoDir: cwd, details });
-    if (kind === 'fix-checks') {
+  async #review(e: Entry, { local, pr, details, options }: { local: string | null; pr: PrRef; details: PrDetails; options: AgentOptions }): Promise<void> {
+    e.run.status = 'reading the pull request';
+    const text = await this.#d.github.forWriting(pr);
+    e.abort.signal.throwIfAborted();
+    // Never the user's working tree: the pull request's head in a worktree, or, with no checkout, no files at all.
+    const dir = local ? await this.#worktree(e, { repo: local, fetch: [`refs/pull/${pr.number}/head`], at: 'FETCH_HEAD' }) : await this.#emptyFolder(e);
+    const prompt = reviewPrompt({ url: details.url, head: details.head, base: details.base, title: text.title, body: text.body, commits: text.commits, diff: clip(text.diff, REVIEW_DIFF_KEEP), code: Boolean(local) });
+    await this.#claude(e, { cwd: dir, prompt, options, tools: local ? READ_TOOLS : [] });
+    this.#end(e, 'done', 'reviewed: the report is in the log');
+  }
+
+  async #direct(e: Entry, { repo, pr, details, options }: { repo: string; pr: PrRef; details: PrDetails; options: AgentOptions }): Promise<void> {
+    const remote = (b: string): string => `+refs/heads/${b}:refs/remotes/origin/${b}`;
+    const dir = await this.#worktree(e, { repo, fetch: [remote(details.head), remote(details.base)], at: `refs/remotes/origin/${details.head}` });
+    if (e.run.kind === 'fix-checks') {
       e.run.status = 'reading the failed checks';
       const logs = await this.#d.github.failedLogs(pr);
-      const code = await this.#claude(e, { cwd: wt.dir, prompt: fixChecksPrompt({ url: details.url, logs }), options, tools: EDIT_TOOLS });
-      if (code !== 0) return this.#end(e, 'failed', `Claude Code ended with ${code}`);
-      if (!(await this.#git(wt.dir, ['status', '--porcelain'])).trim()) return this.#end(e, 'done', 'nothing changed: Claude Code found nothing to fix');
-      await this.#git(wt.dir, ['add', '-A']);
-      await this.#git(wt.dir, ['commit', '--quiet', '-m', `fix: make the failing checks of #${pr.number} pass`]);
-      return this.#awaitPush(e, wt);
+      await this.#claude(e, { cwd: dir, prompt: fixChecksPrompt({ url: details.url, logs }), options, tools: EDIT_TOOLS });
+      if (!(await this.#git(e, dir, ['status', '--porcelain'])).trim()) return this.#end(e, 'done', 'nothing changed: Claude Code found nothing to fix');
+      await this.#git(e, dir, ['add', '-A']);
+      await this.#git(e, dir, ['commit', '--quiet', '-m', `fix: make the failing checks of #${pr.number} pass`]);
+      return this.#awaitPush(e, dir);
     }
     e.run.status = `merging ${details.base}`;
-    const merge = await this.#d.runner.run('git', ['merge', '--no-edit', '--quiet', `refs/remotes/origin/${details.base}`], { cwd: wt.dir, timeoutMs: 120_000 });
-    const conflicted = (await this.#git(wt.dir, ['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
-    if (merge.code === 0) return this.#awaitPush(e, wt, `${details.base} merged in without conflicts`);
+    const merge = await this.#run(e, 'git', ['merge', '--no-edit', '--quiet', `refs/remotes/origin/${details.base}`], { cwd: dir, timeoutMs: NETWORK_MS });
+    const conflicted = (await this.#git(e, dir, ['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
+    if (merge.code === 0) return this.#awaitPush(e, dir, `${details.base} merged in without conflicts`);
     if (!conflicted.length) return this.#end(e, 'failed', `git merge: ${why(merge)}`);
     this.#say(e, `conflicts in: ${conflicted.join(', ')}`);
-    const code = await this.#claude(e, { cwd: wt.dir, prompt: conflictPrompt({ url: details.url, base: details.base, files: conflicted }), options, tools: EDIT_TOOLS });
-    if (code !== 0) return this.#end(e, 'failed', `Claude Code ended with ${code}`);
-    const markers = await this.#d.runner.run('git', ['grep', '-n', '-I', '-e', '^<<<<<<< ', '-e', '^>>>>>>> ', '-e', '^=======$', '--', ...conflicted], { cwd: wt.dir });
-    if (markers.code === 0) return this.#end(e, 'failed', `conflict markers are left: ${markers.stdout.split('\n')[0] ?? ''}`);
-    await this.#git(wt.dir, ['add', '--', ...conflicted]);
-    await this.#git(wt.dir, ['commit', '--quiet', '--no-edit']);
-    return this.#awaitPush(e, wt);
+    const [ours, theirs] = await Promise.all([this.#history(e, dir, 'MERGE_HEAD..HEAD', conflicted), this.#history(e, dir, 'HEAD..MERGE_HEAD', conflicted)]);
+    await this.#claude(e, { cwd: dir, prompt: conflictPrompt({ url: details.url, base: details.base, files: conflicted, history: { ours, theirs } }), options, tools: EDIT_TOOLS });
+    await this.#noMarkers(e, dir, conflicted);
+    await this.#git(e, dir, ['add', '--', ...conflicted]);
+    await this.#git(e, dir, ['commit', '--quiet', '--no-edit']);
+    return this.#awaitPush(e, dir);
+  }
+
+  /** The recent commits of a range that touch these files: what an agent resolving their conflicts reads of git. */
+  async #history(e: Entry, dir: string, range: string, files: readonly string[]): Promise<string> {
+    const r = await this.#run(e, 'git', ['log', '-n', '20', '--format=%h %s', range, '--', ...files], { cwd: dir });
+    return r.code === 0 ? r.stdout.trim() : '';
+  }
+
+  async #noMarkers(e: Entry, dir: string, files: readonly string[]): Promise<void> {
+    const markers = await this.#run(e, 'git', ['grep', '-n', '-I', '-e', '^<<<<<<< ', '-e', '^>>>>>>> ', '-e', '^=======$', '--', ...files], { cwd: dir });
+    if (markers.code === 0) throw new ApiError('markers_left', `conflict markers are left: ${markers.stdout.split('\n')[0] ?? ''}`);
   }
 
   /**
@@ -173,70 +285,83 @@ export class Agents {
     const cwd = this.#d.checkouts.path(repo);
     if ((await this.#d.runner.run('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd })).code !== 0) throw new ApiError('no_branch', `${repo} has no branch ${branch}`);
     const e = this.#entry({ kind: 'rebase', engine: 'claude', head: branch, branch: { repo, name: branch, onto } });
-    void this.#rebase(e, { repo, cwd, branch, onto, options }).catch((err: unknown) => this.#end(e, 'failed', err instanceof Error ? err.message : String(err)));
+    this.#launch(e, () => this.#rebase(e, { repo, cwd, branch, onto, options }));
     return e.run;
   }
 
   async #rebase(e: Entry, { repo, cwd, branch, onto, options }: { repo: string; cwd: string; branch: string; onto: string; options: AgentOptions }): Promise<void> {
     e.run.status = 'fetching';
-    const fetch = (b: string) => this.#d.runner.run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${b}:refs/remotes/origin/${b}`], { cwd, timeoutMs: 120_000 });
-    // The branch may not be on origin: its fetch alone fails.
-    const [base] = await Promise.all([fetch(onto), fetch(branch)]);
+    // One after the other: the branch may not be on origin, and its fetch alone fails then.
+    const fetched = await this.#d.checkouts.write(repo, async () => {
+      const fetch = (b: string) => this.#run(e, 'git', ['fetch', '--quiet', 'origin', `+refs/heads/${b}:refs/remotes/origin/${b}`], { cwd, timeoutMs: NETWORK_MS });
+      const base = await fetch(onto);
+      await fetch(branch);
+      return base.code === 0;
+    });
     const sha = async (ref: string): Promise<string | null> => {
-      const x = await this.#d.runner.run('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd });
+      const x = await this.#run(e, 'git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd });
       return x.code === 0 ? x.stdout.trim() : null;
     };
-    const ontoRef = base.code === 0 ? `refs/remotes/origin/${onto}` : `refs/heads/${onto}`;
+    const within = async (a: string, b: string): Promise<boolean> => (await this.#run(e, 'git', ['merge-base', '--is-ancestor', a, b], { cwd })).code === 0;
+    const ontoRef = fetched ? `refs/remotes/origin/${onto}` : `refs/heads/${onto}`;
+    const ontoName = fetched ? `origin/${onto}` : onto;
     const [old, remote] = await Promise.all([sha(`refs/heads/${branch}`), sha(`refs/remotes/origin/${branch}`)]);
     if (!old) return this.#end(e, 'failed', `${branch} is gone`);
-    if ((await this.#d.runner.run('git', ['merge-base', '--is-ancestor', ontoRef, old], { cwd })).code === 0) return this.#end(e, 'done', `${branch} is on top of ${ontoRef.replace('refs/remotes/', '').replace('refs/heads/', '')} already`);
+    const elsewhere = await this.#checkedOutElsewhere(e, cwd, branch);
+    if (elsewhere) return this.#end(e, 'failed', `${branch} is checked out in another worktree (${elsewhere}): rebase it there`);
 
-    const dir = await this.#worktreeDir(cwd, e.run.id);
-    await this.#git(cwd, ['worktree', 'add', '--quiet', '--detach', dir, old]);
-    const wt: Worktree = { repoDir: cwd, dir };
-    e.worktree = wt;
-    this.#say(e, `worktree at ${branch} (${old.slice(0, 7)}): ${dir}`);
+    // The forced push replaces origin's branch: every commit on it must be in what is rebased, or it would be lost.
+    let start = old;
+    if (remote && !(await within(remote, old))) {
+      if (!(await within(old, remote))) {
+        const n = (await this.#git(e, cwd, ['rev-list', '--count', `${old}..${remote}`])).trim();
+        return this.#end(e, 'failed', `origin's ${branch} has ${n} commit(s) that yours has not: pull them into ${branch} first, then rebase`);
+      }
+      start = remote;
+      this.#say(e, `${branch} is behind origin's: origin's ${remote.slice(0, 7)} is rebased`);
+    }
+    if (await within(ontoRef, start)) return this.#end(e, 'done', start === old ? `${branch} is on top of ${ontoName} already` : `origin's ${branch} is on top of ${ontoName} already: pull it into ${branch}`);
+
+    const dir = await this.#worktree(e, { repo, fetch: [], at: start });
     // No editor ever opens: a continued commit keeps its message.
-    const git = (args: readonly string[]) => this.#d.runner.run('git', args, { cwd: dir, timeoutMs: 120_000, env: { GIT_EDITOR: 'true' } });
-    const abort = async (why: string): Promise<void> => {
-      await git(['rebase', '--abort']);
-      this.#end(e, 'failed', why);
-    };
+    const git = (args: readonly string[]) => this.#run(e, 'git', args, { cwd: dir, timeoutMs: NETWORK_MS, env: { GIT_EDITOR: 'true' } });
 
     e.run.status = `rebasing onto ${onto}`;
     let step = await git(['rebase', ontoRef]);
     for (let round = 0; step.code !== 0; round++) {
-      if (round >= 100) return abort('more than 100 stops: rebase it by hand');
-      const conflicted = (await this.#git(dir, ['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
+      if (round >= 100) return this.#end(e, 'failed', 'more than 100 stops: rebase it by hand');
+      const conflicted = (await this.#git(e, dir, ['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
       if (!conflicted.length) {
         // A commit whose change is in the base already: nothing of it is left to apply.
         if ((await git(['diff', '--cached', '--quiet'])).code === 0 && /nothing to commit|--allow-empty|previous cherry-pick is now empty/i.test(`${step.stdout}${step.stderr}`)) {
           step = await git(['rebase', '--skip']);
           continue;
         }
-        return abort(`git rebase: ${why(step)}`);
+        return this.#end(e, 'failed', `git rebase: ${why(step)}`);
       }
       const commit = (await git(['log', '-1', '--format=%s', 'REBASE_HEAD'])).stdout.trim();
       this.#say(e, `conflicts applying "${commit}": ${conflicted.join(', ')}`);
-      const code = await this.#claude(e, { cwd: dir, prompt: rebasePrompt({ branch, onto, commit, files: conflicted }), options, tools: EDIT_TOOLS });
-      if (code !== 0) return abort(`Claude Code ended with ${code}`);
-      const markers = await this.#d.runner.run('git', ['grep', '-n', '-I', '-e', '^<<<<<<< ', '-e', '^>>>>>>> ', '-e', '^=======$', '--', ...conflicted], { cwd: dir });
-      if (markers.code === 0) return abort(`conflict markers are left: ${markers.stdout.split('\n')[0] ?? ''}`);
-      await this.#git(dir, ['add', '--', ...conflicted]);
+      const history = await this.#history(e, dir, 'REBASE_HEAD..HEAD', conflicted);
+      await this.#claude(e, { cwd: dir, prompt: rebasePrompt({ branch, onto, commit, files: conflicted, history }), options, tools: EDIT_TOOLS });
+      await this.#noMarkers(e, dir, conflicted);
+      await this.#git(e, dir, ['add', '--', ...conflicted]);
       e.run.status = `rebasing onto ${onto}`;
       step = await git(['rebase', '--continue']);
     }
-    const done = (await this.#git(dir, ['rev-parse', 'HEAD'])).trim();
+    const done = (await this.#git(e, dir, ['rev-parse', 'HEAD'])).trim();
 
     // The branch moves to the result, unless it moved on meanwhile; checked out, its working tree follows it.
     const moved = await this.#d.checkouts.write(repo, async () => {
+      e.abort.signal.throwIfAborted();
+      const there = await this.#checkedOutElsewhere(e, cwd, branch);
+      if (there) return `${branch} was checked out in another worktree meanwhile (${there}): rebase it there`;
       const now = await this.#d.checkouts.repo(repo);
       if (now.branch === branch) {
         if ((await sha('HEAD')) !== old) return `${branch} moved on while it was rebased`;
-        const k = await this.#d.runner.run('git', ['reset', '--quiet', '--keep', done], { cwd });
+        const k = await this.#run(e, 'git', ['reset', '--quiet', '--keep', done], { cwd });
         return k.code === 0 ? null : `could not move ${branch}: ${why(k)}`;
       }
-      const u = await this.#d.runner.run('git', ['update-ref', '-m', `githor: rebase onto ${onto}`, `refs/heads/${branch}`, done, old], { cwd });
+      const u = await this.#run(e, 'git', ['update-ref', '-m', `githor: rebase onto ${onto}`, `refs/heads/${branch}`, done, old], { cwd });
       return u.code === 0 ? null : `${branch} moved on while it was rebased`;
     });
     if (moved) return this.#end(e, 'failed', moved);
@@ -244,43 +369,66 @@ export class Agents {
     if (!remote) return this.#end(e, 'done', `rebased onto ${onto}; ${branch} is not on origin, so there is nothing to push`);
     e.lease = remote;
     e.run.force = true;
-    e.run.pending = (await this.#git(dir, ['log', '--oneline', `${ontoRef}..HEAD`])).trim();
+    e.run.pending = (await this.#git(e, dir, ['log', '--oneline', `${ontoRef}..HEAD`])).trim();
     this.#end(e, 'awaiting-push', `rebased onto ${onto}: confirm to replace ${branch} on origin`);
   }
 
-  /** A folder for a run's worktree; worktrees of runs that a crash or a restart left behind are forgotten first. */
-  async #worktreeDir(repoDir: string, id: string): Promise<string> {
-    await this.#d.runner.run('git', ['worktree', 'prune'], { cwd: repoDir });
-    return path.join(this.#d.worktrees ?? path.join(os.tmpdir(), 'githor-worktrees'), `${path.basename(repoDir)}-${id}`);
+  /** The worktree, other than the checkout itself, that has the branch checked out; null: none. */
+  async #checkedOutElsewhere(e: Entry, cwd: string, branch: string): Promise<string | null> {
+    const here = await fs.promises.realpath(cwd);
+    let at: string | null = null;
+    for (const line of (await this.#git(e, cwd, ['worktree', 'list', '--porcelain'])).split('\n')) {
+      if (line.startsWith('worktree ')) at = line.slice(9);
+      else if (line === `branch refs/heads/${branch}` && at) {
+        const real = await fs.promises.realpath(at).catch(() => null);
+        if (real && real !== here) return at;
+      }
+    }
+    return null;
   }
 
-  /** A worktree at the pull request's head, outside the repository: the user's working tree is never touched. */
-  async #worktree(e: Entry, { repoDir, details }: { repoDir: string; details: PrDetails }): Promise<Worktree> {
+  /**
+   * A detached worktree of the checkout at `at`, after the refspecs of `fetch` are fetched: outside the repository,
+   * so the user's working tree is never touched. The repository is written to in its turn.
+   */
+  async #worktree(e: Entry, { repo, fetch, at }: { repo: string; fetch: readonly string[]; at: string }): Promise<string> {
     e.run.status = 'fetching';
-    const dir = await this.#worktreeDir(repoDir, e.run.id);
-    await this.#git(repoDir, ['fetch', '--quiet', 'origin', `+refs/heads/${details.head}:refs/remotes/origin/${details.head}`, `+refs/heads/${details.base}:refs/remotes/origin/${details.base}`]);
-    await this.#git(repoDir, ['worktree', 'add', '--quiet', '--detach', dir, `refs/remotes/origin/${details.head}`]);
-    e.worktree = { repoDir, dir };
-    this.#say(e, `worktree at ${details.head}: ${dir}`);
-    return e.worktree;
+    const repoDir = this.#d.checkouts.path(repo);
+    const dir = path.join(await this.#folderOfRuns(), `${path.basename(repoDir)}-${e.run.id}`);
+    await this.#d.checkouts.write(repo, async () => {
+      // Worktrees whose folders a crash or a sweep removed are forgotten first.
+      await this.#run(e, 'git', ['worktree', 'prune'], { cwd: repoDir });
+      if (fetch.length) await this.#git(e, repoDir, ['fetch', '--quiet', 'origin', ...fetch]);
+      // Set before git makes it: a run stopped meanwhile still removes what was made.
+      e.workdir = { kind: 'worktree', repo, repoDir, dir };
+      await this.#git(e, repoDir, ['worktree', 'add', '--quiet', '--detach', dir, at]);
+    });
+    this.#say(e, `worktree at ${at === 'FETCH_HEAD' ? 'the pull request' : at.replace('refs/remotes/', '')}: ${dir}`);
+    return dir;
   }
 
-  async #awaitPush(e: Entry, wt: Worktree, status = 'ready to push'): Promise<void> {
-    e.run.pending = (await this.#git(wt.dir, ['show', '--stat', '--format=%s%n', 'HEAD'])).trim();
+  async #emptyFolder(e: Entry): Promise<string> {
+    const dir = path.join(await this.#folderOfRuns(), `review-${e.run.id}`);
+    e.workdir = { kind: 'folder', dir };
+    await fs.promises.mkdir(dir, { mode: 0o700 });
+    return dir;
+  }
+
+  async #awaitPush(e: Entry, dir: string, status = 'ready to push'): Promise<void> {
+    e.run.pending = (await this.#git(e, dir, ['show', '--stat', '--format=%s%n', 'HEAD'])).trim();
     this.#end(e, 'awaiting-push', `${status}: confirm to push to ${e.head}`);
   }
 
-  #claude(e: Entry, { cwd, prompt, options, tools }: { cwd: string; prompt: string; options: AgentOptions; tools: readonly string[] }): Promise<number> {
+  async #claude(e: Entry, { cwd, prompt, options, tools }: { cwd: string; prompt: string; options: AgentOptions; tools: readonly string[] }): Promise<void> {
+    e.abort.signal.throwIfAborted();
     e.run.status = `Claude Code (${options.model}, ${options.effort}) works`;
-    const live = this.#d.spawner.spawn(this.#d.claude, claudeArgs({ prompt, options, tools }), { cwd });
-    e.live = live;
+    const ms = this.#d.agentTimeoutMs ?? AGENT_MS;
+    const live = this.#d.spawner.spawn(this.#d.claude, claudeArgs({ options, tools }), { cwd, input: prompt, timeoutMs: ms, signal: e.abort.signal });
     live.onLine((l) => readable(l).forEach((x) => this.#say(e, x)));
-    return new Promise((resolve) =>
-      live.onExit((code) => {
-        e.live = null;
-        resolve(code);
-      })
-    );
+    const end = await new Promise<{ code: number; timedOut: boolean }>((resolve) => live.onExit(resolve));
+    e.abort.signal.throwIfAborted();
+    if (end.timedOut) throw new ApiError('agent_timeout', `Claude Code timed out after ${ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`}`);
+    if (end.code !== 0) throw new ApiError('agent_failed', `Claude Code ended with ${end.code}`);
   }
 
   /**
@@ -289,37 +437,66 @@ export class Agents {
    */
   async push(id: string, confirmed: boolean): Promise<Run> {
     const e = this.#get(id);
-    if (e.run.state !== 'awaiting-push' || !e.worktree) throw new ApiError('not_awaiting_push', 'this run has nothing to push');
+    const wd = e.workdir;
+    if (e.run.state !== 'awaiting-push' || wd?.kind !== 'worktree') throw new ApiError('not_awaiting_push', 'this run has nothing to push');
     if (!confirmed) throw new ApiError('needs_confirmation', 'pushing needs your confirmation');
     e.run.state = 'running';
     e.run.status = `pushing to ${e.head}`;
     // A rebased branch replaces the one on origin, but only if nobody pushed to it since githor read it.
     const lease = e.lease ? [`--force-with-lease=refs/heads/${e.head}:${e.lease}`] : [];
-    const r = await this.#d.runner.run('git', ['push', '--quiet', ...lease, 'origin', `HEAD:refs/heads/${e.head}`], { cwd: e.worktree.dir, timeoutMs: 120_000 });
-    this.#end(e, r.code === 0 ? 'done' : 'failed', r.code === 0 ? `pushed to ${e.head}` : `push refused: ${why(r)} (the branch may have moved on: run it again)`);
+    const pushing = this.#d.checkouts
+      .write(wd.repo, () => this.#run(e, 'git', ['push', '--quiet', ...lease, 'origin', `HEAD:refs/heads/${e.head}`], { cwd: wd.dir, timeoutMs: NETWORK_MS }))
+      .then(
+        (r) => this.#end(e, r.code === 0 ? 'done' : 'failed', r.code === 0 ? `pushed to ${e.head}` : `push refused: ${why(r)} (the branch may have moved on: run it again)`),
+        (err: unknown) => this.#end(e, 'failed', message(err))
+      );
+    e.task = pushing;
+    await pushing;
     return e.run;
   }
 
   async stop(id: string): Promise<void> {
     const e = this.#get(id);
+    if (e.run.state !== 'running' && e.run.state !== 'awaiting-push') return;
     if (e.run.engine === 'claudestrator' && e.run.taskId && e.run.state === 'running') await this.#d.claudestrator?.stop(e.run.taskId);
-    e.live?.kill();
+    e.abort.abort();
     this.#end(e, 'stopped', 'stopped');
   }
 
   dismiss(id: string): void {
     const e = this.#get(id);
     if (e.run.state === 'running') throw new ApiError('running', 'stop it first');
-    void this.#cleanup(e);
+    void this.#finish(e);
     this.#runs.delete(id);
   }
 
+  /** Stops every run of githor's own and removes its folder, for when githor ends; Claudestrator's tasks go on. */
+  async shutdown(): Promise<void> {
+    const all = [...this.#runs.values()];
+    for (const e of all) {
+      if (e.run.engine !== 'claude') continue;
+      e.abort.abort();
+      this.#end(e, 'stopped', 'githor ended');
+    }
+    await Promise.all(all.map((e) => this.#finish(e)));
+  }
+
   async #cleanup(e: Entry): Promise<void> {
-    const wt = e.worktree;
-    if (!wt) return;
-    e.worktree = null;
-    const r = await this.#d.runner.run('git', ['worktree', 'remove', '--force', wt.dir], { cwd: wt.repoDir });
-    if (r.code !== 0) this.#say(e, `could not remove the worktree ${wt.dir}: ${why(r)}`);
+    const wd = e.workdir;
+    if (!wd) return;
+    e.workdir = null;
+    try {
+      if (wd.kind === 'folder') return await fs.promises.rm(wd.dir, { recursive: true, force: true });
+      await this.#d.checkouts.write(wd.repo, async () => {
+        const r = await this.#d.runner.run('git', ['worktree', 'remove', '--force', wd.dir], { cwd: wd.repoDir });
+        if (r.code === 0) return;
+        // Never added whole (stopped while git made it): its folder goes, and git forgets it.
+        await fs.promises.rm(wd.dir, { recursive: true, force: true });
+        await this.#d.runner.run('git', ['worktree', 'prune'], { cwd: wd.repoDir });
+      });
+    } catch (err) {
+      this.#say(e, `could not remove ${wd.dir}: ${message(err)}`);
+    }
   }
 
   #get(id: string): Entry {

@@ -21,9 +21,10 @@ npm ci
 npm run dev -- --root ~/work        # or: GITHOR_ROOT=~/work npm run dev
 ```
 
-It listens on 127.0.0.1 with a token of its own and opens its page. `--port <n>` picks the port, `--no-open` does not
-open the browser. `GITHOR_TERMINAL` names the terminal app (macOS: `iTerm`, `Warp`), `GITHOR_EDITOR` the editor
-command (`code`).
+It listens on 127.0.0.1 with a token of its own and opens its page, the token in the link's fragment (stdout shows only
+the address). `--port <n>` picks the port; `--no-open` does not open the browser and prints the link with its token.
+`GITHOR_TERMINAL` names the terminal app (macOS: `iTerm`, `Warp`), `GITHOR_EDITOR` the editor command (`code`;
+`code.cmd` on Windows).
 
 ## Agents
 
@@ -34,10 +35,14 @@ command (`code`).
 | Resolve merge conflict | githor merges the base in a worktree, Claude Code resolves the markers | the same |
 | Rebase (Checkouts, a branch) | githor rebases onto origin's default branch in a worktree, Claude Code resolves each commit's conflicts | the same |
 
-githor's own runs work in a worktree of their own, in `githor-worktrees/` of the temporary folder (your working tree
-is never touched), commit what changed, and push only when you confirm. Only a rebase replaces a branch on origin,
-with `--force-with-lease` to the commit githor saw; every other push is plain. Model and effort in the Agents menu
-apply to them; a Claudestrator scenario sets its own.
+githor's own runs work in a worktree of their own, in `githor-worktrees/<pid>/` of the temporary folder (a folder only
+you may enter; your working tree is never touched), commit what changed, and push only when you confirm. A review
+reads the pull request's head in such a worktree, or only its diff when there is no checkout of its repository.
+Claude Code gets exactly the tools a run needs (reading; editing for a fix) and none of the folder's own settings,
+hooks or MCP servers, so a pull request's `.claude/` runs nothing; it runs no commands. Each step has an hour; Stop
+ends it at any step, and when githor ends its runs end and their worktrees go. Only a rebase replaces a branch on
+origin, with `--force-with-lease` to the commit githor saw, and only when every commit origin has on it was rebased;
+every other push is plain. Model and effort in the Agents menu apply to them; a Claudestrator scenario sets its own.
 
 ## The GitHub account
 
