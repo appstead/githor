@@ -21,9 +21,10 @@ npm ci
 npm run dev -- --root ~/work        # or: GITHOR_ROOT=~/work npm run dev
 ```
 
-It listens on 127.0.0.1 with a token of its own and opens its page. `--port <n>` picks the port, `--no-open` does not
-open the browser. `GITHOR_TERMINAL` names the terminal app (macOS: `iTerm`, `Warp`), `GITHOR_EDITOR` the editor
-command (`code`; `code.cmd` on Windows).
+It listens on 127.0.0.1 with a token of its own and opens its page, the token in the link's fragment (stdout shows only
+the address). `--port <n>` picks the port; `--no-open` does not open the browser and prints the link with its token.
+`GITHOR_TERMINAL` names the terminal app (macOS: `iTerm`, `Warp`), `GITHOR_EDITOR` the editor command (`code`;
+`code.cmd` on Windows).
 
 ## Agents
 

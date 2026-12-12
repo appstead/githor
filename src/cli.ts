@@ -112,12 +112,20 @@ async function main(): Promise<number> {
     process.stdin.resume();
     return -1;
   }
-  const url = `http://127.0.0.1:${server.port}/?token=${token}`;
-  process.stdout.write(`githor: ${args.root}\n${url}\n`);
-  if (args.open) {
-    const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-    void runner.run(cmd, [url], { cwd: args.root, timeoutMs: 15_000 });
+  // The token rides in the fragment: a browser sends it in no request and no Referer, and the page removes it.
+  const page = `http://127.0.0.1:${server.port}/`;
+  const url = `${page}#token=${token}`;
+  process.stdout.write(`githor: ${args.root}\n`);
+  if (!args.open) {
+    process.stdout.write(`${url}\n`);
+    return -1;
   }
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  void runner.run(cmd, [url], { cwd: args.root, timeoutMs: 15_000 }).then((r) => {
+    // explorer exits with 1 after it opened the page all the same.
+    const opened = r.code === 0 || (cmd === 'explorer' && r.code === 1);
+    process.stdout.write(opened ? `opened in your browser: ${page}\n` : `could not open a browser: open ${url}\n`);
+  });
   return -1;
 }
 
