@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/art/banner.png" alt="githor: git across all your repositories, with AI agents" width="100%"></p>
+
 # githor
 
 Git across the repositories of a folder, with AI agents. Two tabs:
