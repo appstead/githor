@@ -46,3 +46,17 @@ test('http: the token, the Host header and the method decide; failures come back
     await s.close();
   }
 });
+
+test('http: a request any page or process can send (`//`, a token of other bytes) is refused, and the server goes on', async () => {
+  const ui = tmp('githor-ui-');
+  write(ui, 'index.html', '<!doctype html>');
+  const handlers = { overview: async () => ({ root: '/r', version: '1', tools: { git: true, gh: { ok: true, user: 'u' }, claude: true, claudestrator: null } }) } as unknown as Handlers;
+  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: () => undefined });
+  try {
+    assert.equal((await request({ port: s.port, path: '//', method: 'GET' })).status, 400);
+    assert.equal((await request({ port: s.port, path: '/api/overview', headers: { 'x-githor-token': 'secret-tokeñ' } })).status, 403, 'as many characters, more bytes');
+    assert.equal((await request({ port: s.port, path: '/api/overview', headers: { 'x-githor-token': 'secret-token' } })).status, 200, 'still serving');
+  } finally {
+    await s.close();
+  }
+});

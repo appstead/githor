@@ -22,7 +22,12 @@ export interface ServeArgs {
   log: (line: string) => void;
 }
 
-const sameToken = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Compared as bytes: a header of other characters may have as many characters and more bytes. */
+function sameToken(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 
 function body(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -47,7 +52,14 @@ function body(req: http.IncomingMessage): Promise<unknown> {
 }
 
 export function serve({ handlers, uiDir, token, port, log }: ServeArgs): Promise<{ port: number; close: () => Promise<void> }> {
-  const server = http.createServer((req, res) => void answer(req, res));
+  // Whatever a request makes fail is answered and logged: a page anywhere can send one, and it never ends the process.
+  const server = http.createServer((req, res) => {
+    answer(req, res).catch((e: unknown) => {
+      log(`githor.http ${req.method ?? ''}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      if (res.headersSent) res.destroy();
+      else send(res, 500, 'text/plain', 'something went wrong');
+    });
+  });
   let bound = 0;
 
   const send = (res: http.ServerResponse, status: number, type: string, data: string | Buffer, extra: Record<string, string> = {}): void => {
@@ -58,7 +70,12 @@ export function serve({ handlers, uiDir, token, port, log }: ServeArgs): Promise
   async function answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const host = req.headers.host ?? '';
     if (host !== `127.0.0.1:${bound}` && host !== `localhost:${bound}`) return send(res, 421, 'text/plain', 'wrong host');
-    const url = new URL(req.url ?? '/', `http://${host}`);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', `http://${host}`);
+    } catch {
+      return send(res, 400, 'text/plain', 'bad request');
+    }
     if (url.pathname.startsWith('/api/')) {
       if (req.method !== 'POST') return send(res, 405, 'text/plain', 'POST only');
       const method = url.pathname.slice(5) as Method;
