@@ -58,9 +58,29 @@ export const QUIET_ENV: Readonly<Record<string, string>> = {
   LC_ALL: 'C',
 };
 
+/** cmd.exe's own characters: each is escaped with `^` so that it reaches the program as written. */
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+function cmdArgument(arg: string): string {
+  // Backslashes before a quote or at the end are doubled, the program's own parser then halves them.
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  return quoted.replace(CMD_META, '^$1');
+}
+
+/**
+ * How a program is started: as it is, except a `.cmd` or `.bat` on Windows, which Node starts only through cmd.exe;
+ * its arguments are then quoted and escaped for cmd.exe, so none of them is read as a command of its own.
+ */
+export function commandLine({ cmd, args, platform, comspec }: { cmd: string; args: readonly string[]; platform: NodeJS.Platform; comspec?: string | undefined }): { file: string; args: string[]; verbatim: boolean } {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(cmd)) return { file: cmd, args: [...args], verbatim: false };
+  const line = [cmd.replace(CMD_META, '^$1'), ...args.map(cmdArgument)].join(' ');
+  return { file: comspec || 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
+}
+
 function start(cmd: string, args: readonly string[], { cwd, env }: { cwd: string; env?: Readonly<Record<string, string>> | undefined }): ChildProcess {
+  const c = commandLine({ cmd, args, platform: process.platform, comspec: process.env['ComSpec'] });
   // Its own process group: it is ended with every program it started (git's ssh, Claude Code's shells).
-  return spawn(cmd, args, { cwd, env: { ...process.env, ...QUIET_ENV, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+  return spawn(c.file, c.args, { cwd, env: { ...process.env, ...QUIET_ENV, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsVerbatimArguments: c.verbatim });
 }
 
 /** Ends a program and what it started: SIGTERM to its group, SIGKILL if that is not enough. Once. */

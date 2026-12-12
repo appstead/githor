@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { processRunner, processSpawner } from '../src/server/exec.js';
+import { commandLine, processRunner, processSpawner } from '../src/server/exec.js';
 import { tmp } from './helpers.js';
 
 /** A node program that starts a child which sleeps on, writes the child's pid to `file`, and sleeps itself. */
@@ -73,3 +73,12 @@ test('runner: a stopped command ends at once, and one asked after the stop never
   assert.deepEqual([later.code, later.stderr], [-1, 'stopped']);
 });
 
+test('windows: a .cmd starts through cmd.exe with every argument quoted and escaped; other programs as they are', () => {
+  const c = commandLine({ cmd: 'C:\\bin\\claudestrator.cmd', args: ['start', 'https://github.com/a/b/pull/1', 'x & calc'], platform: 'win32', comspec: 'C:\\Windows\\system32\\cmd.exe' });
+  assert.equal(c.file, 'C:\\Windows\\system32\\cmd.exe');
+  assert.deepEqual(c.args.slice(0, 3), ['/d', '/s', '/c']);
+  assert.equal(c.args[3], '"C:\\bin\\claudestrator.cmd ^"start^" ^"https://github.com/a/b/pull/1^" ^"x^ ^&^ calc^""');
+  assert.equal(c.verbatim, true);
+  assert.deepEqual(commandLine({ cmd: 'git', args: ['status'], platform: 'win32' }), { file: 'git', args: ['status'], verbatim: false });
+  assert.deepEqual(commandLine({ cmd: 'claudestrator.cmd', args: ['tasks'], platform: 'linux' }), { file: 'claudestrator.cmd', args: ['tasks'], verbatim: false });
+});

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { readable } from '../src/server/claude.js';
 import { parseScenarios, parseStarted, parseTasks } from '../src/server/claudestrator.js';
 import { checkRef, failedRuns, parseSearch, searchQuery, tabSearch, TABS } from '../src/server/github.js';
-import { openCommand } from '../src/server/opener.js';
+import { openCommand, Opener } from '../src/server/opener.js';
 
 const node = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   number: 504,
@@ -78,5 +78,11 @@ test("claude: stream-json becomes lines a person can follow; what is not JSON is
 test('open: each app per platform, as an argument array', () => {
   assert.deepEqual(openCommand({ app: 'terminal', dir: '/r/a', platform: 'darwin', env: { GITHOR_TERMINAL: 'iTerm' } }), ['open', ['-a', 'iTerm', '/r/a']]);
   assert.deepEqual(openCommand({ app: 'finder', dir: '/r/a', platform: 'linux', env: {} }), ['xdg-open', ['/r/a']]);
-  assert.deepEqual(openCommand({ app: 'editor', dir: '/r/a', platform: 'win32', env: {} }), ['code', ['/r/a']]);
+  assert.deepEqual(openCommand({ app: 'editor', dir: '/r/a', platform: 'win32', env: {} }), ['code.cmd', ['/r/a']], "VS Code's launcher on Windows is a .cmd");
+});
+
+test("open on Windows: explorer's exit code 1 is how it says it opened the folder; another program's 1 is a failure", async () => {
+  const runner = (code: number) => ({ run: async () => ({ code, stdout: '', stderr: 'no', timedOut: false }) });
+  await new Opener(runner(1), { platform: 'win32', env: {} }).open({ app: 'finder', dir: 'C:\\r\\a' });
+  await assert.rejects(() => new Opener(runner(1), { platform: 'win32', env: {} }).open({ app: 'editor', dir: 'C:\\r\\a' }), { code: 'open_failed' });
 });
