@@ -14,7 +14,8 @@ paths:
   such for that repository and does not fail the others.
 - `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1` for every call: githor never waits on a prompt it cannot show.
 - Never discards work: no `reset --hard`, `checkout -- .`, `clean -f`, `branch -D` or force push unless the page sent
-  `confirmed: true` for exactly that action. Updates are fast-forward only (`pull --ff-only`, `fetch origin main:main`).
+  `confirmed: true` for exactly that action; `api.ts` refuses such a request before any module runs. Updates are
+  fast-forward only (`pull --ff-only`, `fetch origin main:main`).
 - A branch is "gone" when its upstream was deleted (`[gone]` in `%(upstream:track)`); "merged" when it is in the
   default branch's history. Only these are offered by *Clean merged branches*, the current branch never.
 - An agent's work happens in a worktree of its own outside the repository (`githor-worktrees/<repo>-<run>` in the
