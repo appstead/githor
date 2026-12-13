@@ -479,3 +479,208 @@ test('sweep: the folders of githor processes that ended are removed, those of ru
   assert.ok(fs.existsSync(live), 'a githor that still runs keeps its worktrees');
   assert.ok(!fs.existsSync(path.dirname(dead)));
 });
+
+/** git as it is, but for the commands `over` answers itself (null: git's own answer). */
+function gitBut(over: (args: readonly string[], opts: Parameters<Runner['run']>[2]) => Promise<RunResult> | RunResult | null): Runner & { seen: string[][] } {
+  const inner = processRunner();
+  const seen: string[][] = [];
+  return {
+    seen,
+    async run(cmd, args, opts) {
+      seen.push([...args]);
+      return (await over(args, opts)) ?? inner.run(cmd, args, opts);
+    },
+  };
+}
+const refused = (stderr: string): RunResult => ({ code: 1, stdout: '', stderr, timedOut: false });
+
+/** Until the run's log says it: what is logged after the run ended (its worktree removed). */
+async function logged(a: Agents, id: string, text: RegExp): Promise<string> {
+  for (let i = 0; i < 200; i++) {
+    const { text: log } = a.log(id, 0);
+    if (text.test(log)) return log;
+    await new Promise((res) => setTimeout(res, 10));
+  }
+  throw new Error(`run ${id} never logged ${String(text)}: ${a.log(id, 0).text}`);
+}
+
+test('dismiss: a run that works must be stopped first; a finished one goes from the list with its worktree', async () => {
+  const { root, api } = conflicted();
+  const claude = fakeClaude(() => undefined, { hang: true });
+  const a = agents({ root, spawner: claude });
+  const run = await a.start({ pr: PR, kind: 'resolve-conflict', scenario: null, options: OPTIONS });
+  await at(a, run.id, /Claude Code/);
+
+  assert.throws(() => a.dismiss(run.id), { code: 'running' });
+  await a.stop(run.id);
+  a.dismiss(run.id);
+
+  assert.deepEqual(await a.list(), []);
+  assert.throws(() => a.log(run.id, 0), { code: 'no_run' });
+  assert.throws(() => a.dismiss('nope'), { code: 'no_run' });
+  for (let i = 0; i < 200 && fs.existsSync(claude.calls[0]!.cwd); i++) await new Promise((res) => setTimeout(res, 10));
+  assert.ok(!fs.existsSync(claude.calls[0]!.cwd), 'its worktree is removed');
+  assert.doesNotMatch(worktreesOf(api), new RegExp(run.id));
+});
+
+test('log: read from where the page stopped; past a megabyte the start is dropped, and what was read before still counts', async () => {
+  const { root } = conflicted();
+  const big = 'x'.repeat(400 * 1024);
+  const spawner: Spawner = {
+    spawn(): Live {
+      const lines: ((l: string) => void)[] = [];
+      const exits: ((end: { code: number; timedOut: boolean }) => void)[] = [];
+      setImmediate(() => {
+        ['first', big, big, big, 'last'].forEach((l) => lines.forEach((f) => f(l)));
+        exits.forEach((f) => f({ code: 0, timedOut: false }));
+      });
+      return { onLine: (f) => void lines.push(f), onExit: (f) => void exits.push(f) };
+    },
+  };
+  const a = agents({ root, spawner });
+  const run = await a.start({ pr: PR, kind: 'fix-checks', scenario: null, options: OPTIONS });
+  await until(a, run.id, ['done', 'failed']);
+
+  const all = a.log(run.id, 0);
+  assert.ok(all.text.length <= 1024 * 1024, `${all.text.length} characters kept`);
+  assert.doesNotMatch(all.text, /^first/m, 'the start is dropped');
+  assert.match(all.text, /^last$/m);
+  assert.ok(all.next > all.text.length, 'next counts what was dropped');
+  assert.deepEqual(a.log(run.id, all.next), { text: '', next: all.next }, 'nothing new');
+  assert.equal(a.log(run.id, all.next - 5).text, all.text.slice(-5));
+});
+
+test('cleanup: a worktree git will not remove is deleted and forgotten; one that cannot be removed at all is logged', async () => {
+  const { root, api } = conflicted();
+  const claude = fakeClaude(() => undefined);
+  const stubborn = gitBut((args) => (args[0] === 'worktree' && args[1] === 'remove' ? refused('fatal: validation failed') : null));
+  const a = agents({ root, spawner: claude, runner: stubborn, checkouts: local(root, 'api', stubborn) });
+  const run = await a.start({ pr: PR, kind: 'fix-checks', scenario: null, options: OPTIONS });
+  await until(a, run.id, ['done', 'failed']);
+  await a.shutdown();
+
+  assert.ok(!fs.existsSync(claude.calls[0]!.cwd), 'its folder is deleted');
+  assert.doesNotMatch(worktreesOf(api), new RegExp(run.id), 'and git forgets it');
+  assert.ok(stubborn.seen.some((s) => s.join(' ') === 'worktree prune'));
+
+  const broken = gitBut((args) => (args[0] === 'worktree' && args[1] === 'remove' ? Promise.reject(new Error('EIO: i/o error')) : null));
+  const b = agents({ root, spawner: fakeClaude(() => undefined), runner: broken, checkouts: local(root, 'api', broken) });
+  const second = await b.start({ pr: PR, kind: 'fix-checks', scenario: null, options: OPTIONS });
+  await until(b, second.id, ['done', 'failed']);
+  assert.match(await logged(b, second.id, /could not remove/), /could not remove .*: EIO: i\/o error/);
+});
+
+test('worktrees: a base folder githor may not use fails the run, and the next run tries it again', async () => {
+  const base = tmp('githor-base-');
+  const worktrees = path.join(base, 'githor-worktrees');
+  fs.symlinkSync(tmp('githor-elsewhere-'), worktrees);
+  const a = agents({ root: tmp('githor-root-'), spawner: fakeClaude(() => undefined), of: null, worktrees });
+
+  const first = await a.start({ pr: PR, kind: 'review', scenario: null, options: OPTIONS });
+  const failed = await until(a, first.id, ['done', 'failed']);
+  assert.equal(failed.state, 'failed');
+  assert.match(failed.status, /is not a folder: githor puts no worktree there/);
+
+  fs.unlinkSync(worktrees);
+  const second = await a.start({ pr: PR, kind: 'review', scenario: null, options: OPTIONS });
+  assert.equal((await until(a, second.id, ['done', 'failed'])).state, 'done');
+});
+
+function engine(tasks: () => Promise<Map<string, { state: 'running' | 'waiting' | 'done' | 'failed' | 'stopped'; status: string }>>, started: { created: boolean; skipped: 'running' | 'reviewed' | null } = { created: true, skipped: null }) {
+  const stopped: string[] = [];
+  const cs: NonNullable<AgentsDeps['claudestrator']> = {
+    scenarios: async () => [{ id: 'pr-review', label: 'PR review', description: '' }],
+    start: async () => ({ taskId: 'task-1', ...started }),
+    tasks,
+    stop: async (id) => void stopped.push(id),
+  };
+  return { stopped, a: agents({ root: tmp('githor-cs-'), spawner: fakeClaude(() => assert.fail('no Claude Code of githor')), claudestrator: cs }) };
+}
+
+test("claudestrator: a task that waits for you says so; one that runs says what it does, or that it runs", async () => {
+  const waiting = engine(async () => new Map([['task-1', { state: 'waiting' as const, status: 'Approve the push' }]])).a;
+  await waiting.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
+  assert.equal((await waiting.list())[0]?.status, 'waits for your answer in Claudestrator: Approve the push');
+
+  const running = engine(async () => new Map([['task-1', { state: 'running' as const, status: '' }]])).a;
+  await running.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
+  assert.equal((await running.list())[0]?.status, 'runs in Claudestrator');
+
+  const unreachable = engine(() => Promise.reject(new Error('claudestrator is gone'))).a;
+  const r = await unreachable.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
+  assert.deepEqual((await unreachable.list()).map((x) => [x.state, x.status]), [['running', r.status]], 'its tasks unreadable, the run stays as it was');
+});
+
+test('claudestrator: a commit reviewed already, or a review under way, is not started again; an open task goes on', async () => {
+  const reviewed = engine(async () => new Map(), { created: false, skipped: 'reviewed' }).a;
+  const one = await reviewed.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
+  assert.deepEqual([one.state, one.status], ['done', 'this commit was reviewed already']);
+
+  const busy = engine(async () => new Map(), { created: false, skipped: 'running' }).a;
+  assert.equal((await busy.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS })).status, 'already under review');
+
+  const goesOn = engine(async () => new Map(), { created: false, skipped: null }).a;
+  assert.equal((await goesOn.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS })).status, 'goes on in Claudestrator (pr-review)');
+});
+
+test("claudestrator: Stop stops its task; githor's scenarios are Claudestrator's, or none without it", async () => {
+  const { a, stopped } = engine(async () => new Map());
+  const run = await a.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
+
+  await a.stop(run.id);
+
+  assert.deepEqual(stopped, ['task-1']);
+  assert.equal((await a.list())[0]?.state, 'stopped');
+  assert.deepEqual(await a.scenarios(), [{ id: 'pr-review', label: 'PR review', description: '' }]);
+  assert.deepEqual(await agents({ root: tmp('githor-root-'), spawner: fakeClaude(() => undefined) }).scenarios(), []);
+});
+
+/** A branch `feat/x` on origin with a file of its own, and origin's main moved on with another: no conflict. */
+function apart(): { root: string; api: string } {
+  const w = world();
+  const api = w.clone('api');
+  git(api, 'switch', '-q', '-c', 'feat/x');
+  pushCommit({ dir: api, branch: 'feat/x', file: 'c.txt', text: 'c\n' });
+  pushCommit({ dir: w.clone('author'), branch: 'main', file: 'd.txt', text: 'd\n' });
+  return { root: w.root, api };
+}
+
+test('rebase: a stop with nothing to apply is skipped; a stop git explains otherwise fails the run', async () => {
+  const { root } = apart();
+  let first = true;
+  const emptyOnce = gitBut((args, opts) => {
+    if (args[0] !== 'rebase') return null;
+    if (first) return (first = false), refused('The previous cherry-pick is now empty, possibly due to conflict resolution.');
+    // What --skip leaves: the rest of the rebase, done.
+    return args[1] === '--skip' ? processRunner().run('git', ['rebase', 'refs/remotes/origin/main'], opts) : null;
+  });
+  const a = agents({ root, spawner: fakeClaude(() => assert.fail('no conflict, no Claude Code')), runner: emptyOnce, checkouts: local(root, 'api', emptyOnce) });
+  const skipped = await a.rebase({ repo: 'api', branch: 'feat/x', options: OPTIONS });
+  assert.equal((await until(a, skipped.id, ['awaiting-push', 'failed', 'done'])).state, 'awaiting-push');
+  assert.ok(emptyOnce.seen.some((s) => s.join(' ') === 'rebase --skip'));
+
+  const fresh = apart().root;
+  const hooked = gitBut((args) => (args[0] === 'rebase' ? refused('error: the pre-rebase hook refused to rebase.') : null));
+  const b = agents({ root: fresh, spawner: fakeClaude(() => assert.fail('no conflict, no Claude Code')), runner: hooked, checkouts: local(fresh, 'api', hooked) });
+  const run = await b.rebase({ repo: 'api', branch: 'feat/x', options: OPTIONS });
+  const end = await until(b, run.id, ['awaiting-push', 'failed', 'done']);
+  assert.deepEqual([end.state, end.status], ['failed', 'git rebase: the pre-rebase hook refused to rebase.']);
+});
+
+test('rebase: one that stops more than a hundred times is given up, to be rebased by hand', async () => {
+  const { root } = behind();
+  const endless = gitBut((args) => {
+    if (args[0] === 'rebase') return refused('CONFLICT (content): Merge conflict in a.txt');
+    if (args.join(' ') === 'diff --name-only --diff-filter=U') return { code: 0, stdout: 'a.txt\n', stderr: '', timedOut: false };
+    return null;
+  });
+  const claude = fakeClaude((cwd) => fs.writeFileSync(path.join(cwd, 'a.txt'), 'resolved\n'));
+  const a = agents({ root, spawner: claude, runner: endless, checkouts: local(root, 'api', endless) });
+
+  const run = await a.rebase({ repo: 'api', branch: 'feat/x', options: OPTIONS });
+  let end = await until(a, run.id, ['awaiting-push', 'failed', 'done']).catch(() => null);
+  for (let i = 0; !end && i < 50; i++) end = await until(a, run.id, ['awaiting-push', 'failed', 'done']).catch(() => null);
+
+  assert.deepEqual([end?.state, end?.status], ['failed', 'more than 100 stops: rebase it by hand']);
+  assert.equal(claude.calls.length, 100);
+});

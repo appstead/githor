@@ -17,5 +17,6 @@
     "forceConsistentCasingInFileNames": true,
     "sourceMap": true
   },
-  "include": ["src/cli.ts", "src/server/**/*.ts", "src/shared/**/*.ts", "test/**/*.ts"]
+  "include": ["src/cli.ts", "src/server/**/*.ts", "src/shared/**/*.ts", "test/**/*.ts"],
+  "exclude": ["test/ui"]
 }

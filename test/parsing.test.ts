@@ -72,6 +72,8 @@ test("claude: stream-json becomes lines a person can follow; what is not JSON is
   assert.deepEqual(readable(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Looking.\nNow.' }, { type: 'tool_use', name: 'Edit', input: { file_path: 'src/a.ts' } }] } })), ['Looking.', 'Now.', '→ Edit src/a.ts']);
   assert.deepEqual(readable(JSON.stringify({ type: 'result', is_error: false })), ['✓ finished']);
   assert.deepEqual(readable(JSON.stringify({ type: 'system' })), []);
+  assert.deepEqual(readable(JSON.stringify({ type: 'result', is_error: true, result: 'Credit balance is too low' })), ['✗ Credit balance is too low']);
+  assert.deepEqual(readable(JSON.stringify({ type: 'result', is_error: true })), ['✗ failed']);
   assert.deepEqual(readable('Error: not logged in'), ['Error: not logged in']);
 });
 

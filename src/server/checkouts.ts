@@ -260,7 +260,7 @@ export class Checkouts {
 
   /** The checkout of a GitHub repository, by owner and name; null: none under the root. */
   localOf(owner: string, name: string): string | null {
-    for (const r of this.#last.values()) if (r.remote && r.remote.owner.toLowerCase() === owner.toLowerCase() && r.remote.name.toLowerCase() === name.toLowerCase()) return r.name;
+    for (const r of this.#last.values()) if (r.remote && r.remote.host === 'github.com' && r.remote.owner.toLowerCase() === owner.toLowerCase() && r.remote.name.toLowerCase() === name.toLowerCase()) return r.name;
     return null;
   }
 

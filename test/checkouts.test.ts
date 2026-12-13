@@ -141,3 +141,154 @@ test('clean: a gone branch says how many commits only it has, and one that chang
   assert.equal(out!.ok, false);
   assert.match(git(a, 'branch', '--list', 'feat/own'), /feat\/own/, 'still there: -D would have dropped what the page never showed');
 });
+
+test('checkout: switches to a branch of the repository; a branch it does not have is refused before git runs', async () => {
+  const w = world();
+  const a = w.clone('a');
+  git(a, 'branch', 'feat/x');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+
+  assert.deepEqual(await c.checkout('a', 'feat/x'), { repo: 'a', ok: true, message: 'on feat/x' });
+  assert.equal(git(a, 'branch', '--show-current').trim(), 'feat/x');
+  await assert.rejects(() => c.checkout('a', 'nope'), { code: 'no_branch' });
+  await assert.rejects(() => c.checkout('elsewhere', 'main'), { code: 'no_repo' });
+});
+
+test('checkout: a change git would overwrite stops it, and the working tree keeps the change', async () => {
+  const w = world();
+  const a = w.clone('a');
+  git(a, 'switch', '-q', '-c', 'feat/x');
+  write(a, 'a.txt', 'on feat/x\n');
+  git(a, 'commit', '-qam', 'x');
+  git(a, 'switch', '-q', 'main');
+  write(a, 'a.txt', 'my edit\n');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+
+  const out = await c.checkout('a', 'feat/x');
+
+  assert.equal(out.ok, false);
+  assert.match(out.message, /overwritten/);
+  assert.equal(fs.readFileSync(path.join(a, 'a.txt'), 'utf8'), 'my edit\n');
+});
+
+test('delete: a branch that is not there is refused; a branch goes only confirmed', async () => {
+  const w = world();
+  w.clone('a');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+
+  await assert.rejects(() => c.deleteBranch({ repo: 'a', branch: 'nope', force: true, confirmed: true }), { code: 'no_branch' });
+  await assert.rejects(() => c.deleteBranch({ repo: 'a', branch: 'main', force: true, confirmed: false }), { code: 'needs_confirmation' });
+});
+
+test('update: a detached HEAD, a branch with no upstream and one whose upstream is gone are each left, saying why', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  git(a, 'switch', '-q', '--detach');
+  assert.deepEqual(await c.updateRepo('a'), { repo: 'a', ok: false, message: 'HEAD is detached: check out a branch first' });
+  git(a, 'switch', '-q', '-c', 'local');
+  assert.deepEqual(await c.updateRepo('a'), { repo: 'a', ok: false, message: 'local has no upstream' });
+  git(a, 'push', '-q', '-u', 'origin', 'local');
+  git(a, 'push', '-q', 'origin', '--delete', 'local');
+  git(a, 'fetch', '-q', '--prune');
+  assert.deepEqual(await c.updateRepo('a'), { repo: 'a', ok: false, message: 'origin/local was deleted on the remote' });
+});
+
+test('update: a branch that went its own way is not merged into: the pull is refused and the commit stays', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const other = w.clone('other');
+  pushCommit({ dir: other, branch: 'main', file: 'b.txt', text: 'theirs\n' });
+  write(a, 'c.txt', 'mine\n');
+  git(a, 'add', '.');
+  git(a, 'commit', '-qm', 'mine');
+  const mine = git(a, 'rev-parse', 'HEAD');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  const out = await c.updateRepo('a');
+
+  assert.equal(out.ok, false);
+  assert.equal(git(a, 'rev-parse', 'HEAD'), mine);
+});
+
+test('fetch all: each repository fetched, a failing one reported by name without stopping the others', async () => {
+  const w = world();
+  w.clone('a');
+  const b = w.clone('b');
+  git(b, 'remote', 'set-url', 'origin', path.join(w.root, 'no-such-origin.git'));
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  const out = await c.fetchAll();
+
+  assert.deepEqual(out.map((o) => [o.repo, o.ok]), [['a', true], ['b', false]]);
+  assert.equal(out[0]!.message, 'fetched');
+  assert.match(out[1]!.message, /no-such-origin/);
+});
+
+test('default branch: origin/HEAD first, else a local main or master; none known, update main leaves the repository', async () => {
+  const w = world();
+  const a = w.clone('a');
+  git(a, 'remote', 'set-head', 'origin', '--delete');
+  git(a, 'branch', '-m', 'main', 'master');
+  const b = w.clone('b');
+  git(b, 'remote', 'set-head', 'origin', '--delete');
+  git(b, 'branch', '-m', 'main', 'trunk');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  assert.deepEqual((await c.list()).map((r) => [r.name, r.defaultBranch]), [['a', 'master'], ['b', null]]);
+  const out = await c.updateMain();
+  assert.deepEqual(out.find((o) => o.repo === 'b'), { repo: 'b', ok: false, message: 'no default branch known' });
+  assert.deepEqual(await c.cleanCandidates(), [], 'nothing is cleaned against a default branch nobody knows');
+});
+
+test('checkouts: a folder git cannot read is listed with why, and left out of actions on many', async () => {
+  const w = world();
+  w.clone('a');
+  fs.mkdirSync(path.join(w.root, 'broken'));
+  fs.writeFileSync(path.join(w.root, 'broken', '.git'), 'gitdir: /nowhere\n');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  const repos = await c.list();
+
+  const broken = repos.find((r) => r.name === 'broken')!;
+  assert.ok(broken.error, 'it says why');
+  assert.equal(broken.branch, null);
+  assert.deepEqual((await c.fetchAll()).map((o) => o.repo), ['a']);
+});
+
+test('checkouts: a branch list git cannot read is an error with the repository named', async () => {
+  const w = world();
+  w.clone('a');
+  const real = processRunner();
+  const c = new Checkouts({ root: w.root, runner: { run: (cmd, args, o) => (args[0] === 'for-each-ref' ? Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: bad object', timedOut: false }) : real.run(cmd, args, o)) } });
+  await c.list();
+
+  await assert.rejects(() => c.branches('a'), (e: Error & { code?: string }) => e.code === 'git_failed' && /^a: bad object/.test(e.message));
+  assert.deepEqual(await c.cleanCandidates(), [], 'a repository whose branches cannot be read offers none');
+});
+
+test('checkouts: GitHub repositories by owner and name, in any case; their owners are where pull requests are searched', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const b = w.clone('b');
+  const d = w.clone('d');
+  git(a, 'remote', 'set-url', 'origin', 'git@github.com:Acme/API.git');
+  git(b, 'remote', 'set-url', 'origin', 'https://github.com/zeta/web');
+  git(d, 'remote', 'set-url', 'origin', 'git@gitlab.com:acme/other.git');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  assert.deepEqual(c.githubOwners(), [], 'nothing read yet');
+  await c.ensureRead();
+
+  assert.equal(c.localOf('acme', 'api'), 'a');
+  assert.equal(c.localOf('acme', 'other'), null, 'not on GitHub');
+  assert.deepEqual(c.githubOwners(), ['Acme', 'zeta']);
+  assert.equal(c.path('a'), path.join(w.root, 'a'));
+  assert.throws(() => c.path('nope'), { code: 'no_repo' });
+  assert.throws(() => c.git('nope', ['status']), { code: 'no_repo' });
+  assert.equal(c.root, w.root);
+});

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { clip, parseAnswer, parseCommitMessage, parsePrText, writerArgs } from '../src/server/writer.js';
+import type { Runner, RunResult } from '../src/server/exec.js';
+import { clip, COMMIT_SCHEMA, parseAnswer, parseCommitMessage, parsePrText, Writer, writerArgs } from '../src/server/writer.js';
 
 test('writer: Claude Code runs with nothing but the prompt: no tools, settings, MCP servers or saved session', () => {
   const args = writerArgs({ system: 'S', schema: { type: 'object' }, options: { model: 'haiku', effort: 'low' } });
@@ -35,4 +36,23 @@ test('writer: a long diff is cut at a line, and says how much is left out', () =
   const cut = clip(long, 120);
   assert.ok(cut.split('\n').slice(0, -1).every((l) => /^line \d+$/.test(l)), 'whole lines only');
   assert.match(cut, /… \(\d+ more characters left out\)$/);
+});
+
+test('writer: Claude Code runs with the prompt on stdin; out of time, or failing with nothing printed, is ai_failed', async () => {
+  const asked: { args: readonly string[]; input: string | undefined }[] = [];
+  const answering = (r: RunResult): Runner => ({ run: async (_c, args, opts) => (asked.push({ args, input: opts.input }), r) });
+  const ok = new Writer({ runner: answering({ code: 0, stdout: JSON.stringify({ structured_output: { subject: 's', body: '' } }), stderr: '', timedOut: false }), claude: 'claude' });
+  const args = { cwd: '/r', system: 'S', prompt: 'P', schema: COMMIT_SCHEMA, options: { model: 'haiku', effort: 'low' as const } };
+
+  assert.deepEqual(await ok.write(args), { subject: 's', body: '' });
+  assert.equal(asked[0]!.input, 'P');
+  assert.ok(!asked[0]!.args.includes('P'));
+
+  const slow = new Writer({ runner: answering({ code: -1, stdout: '', stderr: '', timedOut: true }), claude: 'claude' });
+  await assert.rejects(() => slow.write(args), { code: 'ai_failed', message: /more than 4 minutes/ });
+  const failed = new Writer({ runner: answering({ code: 1, stdout: ' ', stderr: 'not logged in', timedOut: false }), claude: 'claude' });
+  await assert.rejects(() => failed.write(args), { code: 'ai_failed', message: /not logged in/ });
+  const errorAnswer = new Writer({ runner: answering({ code: 1, stdout: JSON.stringify({ is_error: true, result: 'Credit balance is too low' }), stderr: '', timedOut: false }), claude: 'claude' });
+  await assert.rejects(() => errorAnswer.write(args), /Credit balance is too low/);
+  await assert.rejects(() => ok.write({ ...args, options: { model: 'haiku', effort: 'huge' as 'low' } }), /unknown model or effort: haiku, huge/);
 });
