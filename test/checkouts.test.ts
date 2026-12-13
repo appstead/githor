@@ -141,3 +141,25 @@ test('clean: a gone branch says how many commits only it has, and one that chang
   assert.equal(out!.ok, false);
   assert.match(git(a, 'branch', '--list', 'feat/own'), /feat\/own/, 'still there: -D would have dropped what the page never showed');
 });
+
+test('checkouts: GitHub repositories by owner and name, in any case; their owners are where pull requests are searched', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const b = w.clone('b');
+  const d = w.clone('d');
+  git(a, 'remote', 'set-url', 'origin', 'git@github.com:Acme/API.git');
+  git(b, 'remote', 'set-url', 'origin', 'https://github.com/zeta/web');
+  git(d, 'remote', 'set-url', 'origin', 'git@gitlab.com:acme/other.git');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+
+  assert.deepEqual(c.githubOwners(), [], 'nothing read yet');
+  await c.ensureRead();
+
+  assert.equal(c.localOf('acme', 'api'), 'a');
+  assert.equal(c.localOf('acme', 'other'), null, 'not on GitHub');
+  assert.deepEqual(c.githubOwners(), ['Acme', 'zeta']);
+  assert.equal(c.path('a'), path.join(w.root, 'a'));
+  assert.throws(() => c.path('nope'), { code: 'no_repo' });
+  assert.throws(() => c.git('nope', ['status']), { code: 'no_repo' });
+  assert.equal(c.root, w.root);
+});
