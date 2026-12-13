@@ -1,4 +1,4 @@
-// Builds the server (tsc → dist/src, dist/test) and the page (esbuild → dist/ui).
+// Builds the server (tsc → dist/src, dist/test), the page (esbuild → dist/ui) and the page's tests (→ dist/test/ui).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,3 +26,21 @@ await esbuild.build({
   logLevel: 'warning',
 });
 for (const f of ['index.html', 'styles.css']) fs.copyFileSync(path.join(root, 'src', 'ui', f), path.join(ui, f));
+
+// Each test is bundled with the page's code; packages stay outside, so Preact is one copy for the page and Testing
+// Library. `./dom` stays a module of its own: imported first, it gives the others a DOM before they read it.
+const uiTests = path.join(root, 'test', 'ui');
+await esbuild.build({
+  entryPoints: [path.join(uiTests, 'dom.ts'), ...fs.readdirSync(uiTests).filter((f) => /\.test\.tsx?$/.test(f)).map((f) => path.join(uiTests, f))],
+  bundle: true,
+  sourcemap: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+  packages: 'external',
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  outdir: path.join(dist, 'test', 'ui'),
+  logLevel: 'warning',
+  plugins: [{ name: 'dom-first', setup: (b) => b.onResolve({ filter: /^\.\/dom$/ }, () => ({ path: './dom.js', external: true })) }],
+});

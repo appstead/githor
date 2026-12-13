@@ -1,0 +1,7 @@
+{
+  "extends": "../../src/ui/tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts", "./**/*.tsx", "../../src/ui/**/*.ts", "../../src/ui/**/*.tsx", "../../src/shared/**/*.ts"]
+}
