@@ -82,3 +82,28 @@ test('windows: a .cmd starts through cmd.exe with every argument quoted and esca
   assert.deepEqual(commandLine({ cmd: 'git', args: ['status'], platform: 'win32' }), { file: 'git', args: ['status'], verbatim: false });
   assert.deepEqual(commandLine({ cmd: 'claudestrator.cmd', args: ['tasks'], platform: 'linux' }), { file: 'claudestrator.cmd', args: ['tasks'], verbatim: false });
 });
+
+test('runner: out of time, a command ends as timed out with what it printed; one that is not there ends with why', { skip: process.platform === 'win32' }, async () => {
+  const slow = await processRunner().run(process.execPath, ['-e', 'process.stdout.write("so far"); setInterval(() => {}, 1000)'], { cwd: process.cwd(), timeoutMs: 300 });
+  assert.deepEqual([slow.code, slow.timedOut, slow.stdout], [-1, true, 'so far']);
+
+  const missing = await processRunner().run('githor-no-such-program', [], { cwd: process.cwd() });
+  assert.deepEqual([missing.code, missing.timedOut], [-1, false]);
+  assert.match(missing.stderr, /ENOENT/);
+});
+
+test('spawner: a program that is not there ends with why on its log; one stopped before it starts never starts', async () => {
+  const missing = processSpawner().spawn('githor-no-such-program', [], { cwd: process.cwd(), timeoutMs: 10_000 });
+  const lines: string[] = [];
+  missing.onLine((l) => lines.push(l));
+  assert.deepEqual(await new Promise((resolve) => missing.onExit(resolve)), { code: -1, timedOut: false });
+  assert.match(lines.join('\n'), /ENOENT/);
+
+  const stop = new AbortController();
+  stop.abort();
+  const dir = tmp('githor-exec-');
+  const never = processSpawner().spawn(process.execPath, ['-e', 'require("fs").writeFileSync("ran", "")'], { cwd: dir, timeoutMs: 10_000, signal: stop.signal });
+  assert.deepEqual(await new Promise((resolve) => never.onExit(resolve)), { code: -1, timedOut: false });
+  assert.ok(!fs.existsSync(path.join(dir, 'ran')));
+  assert.deepEqual(await new Promise((resolve) => never.onExit(resolve)), { code: -1, timedOut: false }, 'asked after it ended, told at once');
+});

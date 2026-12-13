@@ -131,3 +131,19 @@ test('commit: a file name that looks like a pathspec is taken as written', async
   assert.deepEqual(git(api, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), [':(exclude)x']);
   assert.ok(fs.existsSync(path.join(api, 'other.txt')) && git(api, 'status', '--porcelain').includes('other.txt'));
 });
+
+test('pull request: with no template, or an empty one, the draft is the commit\'s subject and an empty body', async () => {
+  const { authoring, api } = setup();
+  write(api, '.github/pull_request_template.md', '  \n');
+  git(api, 'add', '.');
+  git(api, 'commit', '-q', '-m', 'chore: empty template');
+  git(api, 'push', '-q', 'origin', 'main');
+  git(api, 'switch', '-q', '-c', 'feat/b');
+  write(api, 'b.txt', 'b\n');
+  git(api, 'add', '.');
+  git(api, 'commit', '-q', '-m', 'feat: add b', '-m', 'Because b.');
+
+  const draft = await authoring.prDraft({ repo: 'api', branch: 'feat/b', base: null, write: false, options: OPTIONS });
+
+  assert.deepEqual([draft.template, draft.title, draft.body], [false, 'feat: add b', '']);
+});
