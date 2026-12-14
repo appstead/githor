@@ -26,8 +26,9 @@ export interface Fake {
   set: (more: Handlers) => void;
 }
 
+/** A server keeps the person's picks as it is sent them, unless a test says otherwise. */
 export function fakeServer(handlers: Handlers = {}): Fake {
-  const all: Handlers = { ...handlers };
+  const all: Handlers = { setPrefs: ({ prefs }) => prefs, ...handlers };
   const calls: Call[] = [];
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

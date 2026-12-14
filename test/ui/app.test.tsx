@@ -13,7 +13,7 @@ import { absent, painted } from './view';
 
 // The page on its own (no ?embed=1), as main.tsx draws it when it loads.
 const server = fakeServer({
-  overview: () => ({ root: '/work', version: '0.1.0', tools: tools({ claude: false, claudestrator: { command: 'claudestrator', workspace: '/ws' } }) }),
+  overview: () => ({ root: '/work', version: '0.1.0', tools: tools({ claude: false, claudestrator: { command: 'claudestrator', workspace: '/ws' } }), prefs: null }),
   accounts: () => ({ accounts: [] }),
   pulls: () => ({ counts, total: 1, items: [pr()], owners: ['acme'], at: new Date().toISOString() }),
   scenarios: () => [],
@@ -101,4 +101,8 @@ test('app: on its own, a shortcut is the browser\'s: nothing is posted to a wind
   fireEvent.keyDown(document.body, { key: 'p', code: 'KeyP', keyCode: 80, metaKey: true, shiftKey: true });
   fireEvent.keyDown(document.body, { key: 'F1', code: 'F1', keyCode: 112 });
   assert.deepEqual(posted, []);
+});
+
+test('app: no picks kept by the server nor by this browser: none are sent', () => {
+  assert.deepEqual(server.of('setPrefs'), []);
 });

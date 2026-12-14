@@ -205,7 +205,7 @@ test('agents menu: Claude Code starts with the model and effort picked, and the 
   assert.deepEqual([started.pr.owner, started.pr.repo, started.pr.number], ['acme', 'api', 7]);
   assert.deepEqual({ kind: started.kind, scenario: started.scenario, options: started.options }, { kind: 'fix-checks', scenario: null, options: { model: 'opus', effort: 'high' } });
   await waitFor(() => assert.deepEqual(followed, ['new']));
-  assert.deepEqual(JSON.parse(localStorage.getItem('githor-agent-prefs') ?? '{}'), { model: 'opus', effort: 'high', scenario: null, writer: { model: 'sonnet', effort: 'low' } });
+  assert.deepEqual(server.of('setPrefs').at(-1)?.prefs, { model: 'opus', effort: 'high', scenario: null, writer: { model: 'sonnet', effort: 'low' } }, 'kept by the server');
   off();
 });
 

@@ -1,8 +1,12 @@
 // The page's requests: what cannot be undone is refused without `confirmed: true`, before any module is asked.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { handlers, type HandlerDeps } from '../src/server/api.js';
+import { PrefsStore } from '../src/server/prefs.js';
 import type { Method } from '../src/shared/api.js';
 
 /** Modules that record every call and answer nothing in particular. */
@@ -21,7 +25,7 @@ function recording(): { deps: HandlerDeps; calls: string[] } {
         },
       }
     );
-  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({}) } as unknown as HandlerDeps;
+  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({}), prefs: new PrefsStore({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'githor-api-')), 'prefs.json') }) } as unknown as HandlerDeps;
   return { deps, calls };
 }
 
@@ -81,7 +85,7 @@ function withArgs(answers: Record<string, unknown> = {}): { deps: HandlerDeps; c
         },
       }
     );
-  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({ git: true }) } as unknown as HandlerDeps;
+  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({ git: true }), prefs: new PrefsStore({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'githor-api-')), 'prefs.json') }) } as unknown as HandlerDeps;
   return { deps, calls };
 }
 const call = (deps: HandlerDeps, method: Method, params: unknown): Promise<unknown> => (handlers(deps)[method] as (p: unknown) => Promise<unknown>)(params);
@@ -129,7 +133,7 @@ test('params: each method hands its module exactly what it narrowed', async () =
   const { deps, calls } = withArgs({ 'agents.dismiss': undefined, 'agents.log': { text: '', next: 0 } });
   const last = (key: string): unknown[] | undefined => calls.filter(([k]) => k === key).at(-1)?.[1];
 
-  assert.deepEqual(await call(deps, 'overview', {}), { root: '/r', version: '1', tools: { git: true } });
+  assert.deepEqual(await call(deps, 'overview', {}), { root: '/r', version: '1', tools: { git: true }, prefs: null });
   await call(deps, 'branches', { repo: 'api', extra: 'ignored' });
   assert.deepEqual(last('checkouts.branches'), ['api']);
   await call(deps, 'open', { repo: 'api', app: 'terminal' });
@@ -183,4 +187,15 @@ test("pull request action: a checkout with no checkout here goes to gh without t
 
   assert.ok(!calls.some(([k]) => k === 'checkouts.write'));
   assert.deepEqual(calls.find(([k]) => k === 'github.action')?.[1], [{ pr: PR, action: 'checkout', cwd: null }]);
+});
+
+test('the overview has the picks kept, none at first; setPrefs keeps them narrowed and answers what it kept', async () => {
+  const { deps } = recording();
+  const h = handlers(deps);
+  assert.equal((await h.overview({})).prefs, null);
+  const kept = await h.setPrefs({ prefs: { model: 'opus', effort: 'extreme', scenario: 'ccpr', writer: { model: 'haiku', effort: 'low' }, extra: 1 } });
+  assert.deepEqual(kept, { model: 'opus', effort: 'medium', scenario: 'ccpr', writer: { model: 'haiku', effort: 'low' } });
+  assert.deepEqual(await deps.prefs.load(), kept);
+  assert.deepEqual((await h.overview({})).prefs, kept);
+  assert.deepEqual((await h.setPrefs({})).model, 'sonnet', 'no prefs at all: the defaults');
 });

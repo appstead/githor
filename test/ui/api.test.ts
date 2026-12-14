@@ -9,7 +9,7 @@ import { Refusal, fakeServer } from './server';
 const { ApiFailure, call, embedded, openLink, startPage } = await import('../../src/ui/api');
 
 test('page api: the token from the fragment is sent with each call, kept for reloads and gone from the address', async () => {
-  const server = fakeServer({ overview: () => ({ root: '/r', version: '1', tools: { git: true, claude: false, claudestrator: null, gh: { ok: true, user: 'me' } } }) });
+  const server = fakeServer({ overview: () => ({ root: '/r', version: '1', tools: { git: true, claude: false, claudestrator: null, gh: { ok: true, user: 'me' } }, prefs: null }) });
 
   await call('overview', {});
 
