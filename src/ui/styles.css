@@ -132,11 +132,11 @@ select.input { padding-right: 28px; }
 .filters { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
 
 /* Tables */
-.table { width: 100%; border: 1px solid var(--gh-border); border-radius: 10px; border-collapse: separate; border-spacing: 0; }
+.table { width: 100%; font-size: 12px; border: 1px solid var(--gh-border); border-radius: 10px; border-collapse: separate; border-spacing: 0; }
 /* No overflow clipping on the table: a row's menu opens over the rows below it. */
 .table th:first-child { border-top-left-radius: 10px; }
 .table th:last-child { border-top-right-radius: 10px; }
-.table th { position: sticky; top: 0; z-index: 2; padding: 10px 16px; background: var(--gh-surface-2); color: var(--gh-text-2); font-size: 12.5px; font-weight: 500; text-align: left; border-bottom: 1px solid var(--gh-border); white-space: nowrap; }
+.table th { position: sticky; top: 0; z-index: 2; padding: 10px 16px; background: var(--gh-surface-2); color: var(--gh-text-2); font-size: 11px; font-weight: 500; text-align: left; border-bottom: 1px solid var(--gh-border); white-space: nowrap; }
 .table td { padding: 9px 16px; border-top: 1px solid transparent; vertical-align: middle; }
 .table tbody tr.data:hover td { background: var(--gh-row-hover); }
 .table tbody tr.data.open td { background: var(--gh-row-open); }
@@ -147,16 +147,21 @@ select.input { padding-right: 28px; }
 .fold { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--gh-text); cursor: pointer; font-weight: 520; }
 .fold svg { color: var(--gh-text-3); transition: transform 100ms; }
 .fold[aria-expanded="true"] svg { transform: rotate(90deg); }
-.sync { font-family: var(--gh-mono); font-size: 13px; color: var(--gh-text-2); white-space: nowrap; }
+.sync { font-family: var(--gh-mono); font-size: 11.5px; color: var(--gh-text-2); white-space: nowrap; }
 .sync .ahead { color: var(--gh-accent); }
 .sync .behind { color: var(--gh-warn); }
 .branch-col { max-width: 360px; }
 .sub td { background: var(--gh-bg); padding: 0; }
 .branches { padding: 6px 0 8px 48px; }
 .branch { display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 0; min-height: 40px; }
-.branch .name { font-family: var(--gh-mono); font-size: 13px; }
+.branch .name { font-family: var(--gh-mono); font-size: 11.5px; }
 .pr-title { color: var(--gh-text); font-weight: 520; }
 .pr-title .num { color: var(--gh-text-2); font-weight: 450; margin-right: 6px; }
+/* A table's rows are read at a glance, many at once: their text is two pixels under the page's. */
+.table .mono { font-size: 11.5px; }
+.table .btn.sm { font-size: 12px; }
+.table .badge { height: 20px; padding: 0 8px; font-size: 11px; }
+.table .label { font-size: 10.5px; }
 
 /* Badges */
 .badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 560; white-space: nowrap; background: var(--gh-surface-3); color: var(--gh-text-2); }
