@@ -2,12 +2,13 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 
-import type { Tools } from '../shared/api';
+import type { Methods, Tools } from '../shared/api';
 import { themeOf } from '../shared/theme';
 import { call, embedded, startPage } from './api';
 import { Checkouts } from './checkouts';
 import { asks, Dialog, Icon, toasts, type Ask, type Toast } from './components';
 import { passShortcuts } from './keys';
+import { adoptPrefs } from './prefs';
 import { Pulls } from './pulls';
 import { Runs } from './runs';
 
@@ -33,13 +34,13 @@ function ToolStatus({ tools }: { tools: Tools }) {
 
 function App() {
   const [page, setPage] = useState<Page>(() => (embedded ? startPage : ((sessionStorage.getItem('githor-page') as Page | null) ?? startPage)));
-  const [overview, setOverview] = useState<{ root: string; version: string; tools: Tools } | null>(null);
+  const [overview, setOverview] = useState<Methods['overview']['result'] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [shownToasts, setToasts] = useState<Toast[]>([]);
 
   useEffect(() => {
-    call('overview', {}).then(setOverview, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+    call('overview', {}).then((o) => (adoptPrefs(o.prefs), setOverview(o)), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
     const offAsk = asks.on(setAsk);
     const offToast = toasts.on((t) => {
       setToasts((list) => [...list.slice(-3), t]);

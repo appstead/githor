@@ -3,7 +3,7 @@ import './dom';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { fireEvent, screen, waitFor } from '@testing-library/preact';
+import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
 
 import { repo, run, tools } from './fixtures';
 import { fakeServer } from './server';
@@ -15,12 +15,13 @@ const posted: unknown[] = [];
 window.parent.postMessage = ((message: unknown) => void posted.push(message)) as typeof window.postMessage;
 
 const server = fakeServer({
-  overview: () => ({ root: '/work', version: '0.1.0', tools: tools({ claudestrator: { command: 'claudestrator', workspace: null } }) }),
+  overview: () => ({ root: '/work', version: '0.1.0', tools: tools({ claudestrator: { command: 'claudestrator', workspace: null } }), prefs: { model: 'opus', effort: 'high', scenario: 'ccpr', writer: { model: 'haiku', effort: 'low' } } }),
   accounts: () => ({ accounts: [] }),
   checkouts: () => ({ repos: [repo()], at: new Date().toISOString() }),
   runs: () => [run({ id: 'task', engine: 'claudestrator', taskId: 't-42', state: 'running' })],
 });
 const { embedded, openLink } = await import('../../src/ui/api');
+const { usePrefs } = await import('../../src/ui/prefs');
 await import('../../src/ui/main');
 await screen.findByText('1 repositories');
 
@@ -74,4 +75,14 @@ test("embedded: a shortcut the page does not handle goes to Claudestrator, for t
     { type: 'claudestrator:keydown', key: 'p', code: 'KeyP', keyCode: 80, ctrlKey: false, metaKey: true, altKey: false, shiftKey: true, repeat: false },
     { type: 'claudestrator:keydown', key: 'F1', code: 'F1', keyCode: 112, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false },
   ]);
+});
+
+test('embedded: the picks are the ones the server keeps, from before this port, and none are sent back', () => {
+  function Shows() {
+    const [p] = usePrefs();
+    return <span data-testid="picks">{`${p.model} ${p.effort} ${p.scenario ?? '-'} ${p.writer.model} ${p.writer.effort}`}</span>;
+  }
+  render(<Shows />);
+  assert.equal(screen.getByTestId('picks').textContent, 'opus high ccpr haiku low');
+  assert.deepEqual(server.of('setPrefs'), []);
 });

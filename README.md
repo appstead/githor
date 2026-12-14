@@ -44,6 +44,9 @@ ends it at any step, and when githor ends its runs end and their worktrees go. O
 origin, with `--force-with-lease` to the commit githor saw, and only when every commit origin has on it was rebased;
 every other push is plain. Model and effort in the Agents menu apply to them; a Claudestrator scenario sets its own.
 
+What you pick (the agents' model and effort, the review scenario, the model Claude Code writes with) is kept in
+`~/.githor/prefs.json`, so it is there at the next start, in the browser and inside Claudestrator alike.
+
 ## The GitHub account
 
 Beside each page's title: the account `gh` acts as (the active one of github.com), green while its token works. Its

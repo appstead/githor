@@ -1,38 +1,52 @@
-// What the person picked for the agents and for the text Claude Code writes, kept in the browser and shared by
-// every component that shows it.
+// What the person picked (shared/prefs.ts), shared by every component that shows it. githor's server keeps them:
+// the page gets them with the overview (`adoptPrefs`) and sends each change back.
 import { useEffect, useState } from 'preact/hooks';
 
-import { EFFORTS, MODELS } from '../shared/agents';
-import type { AgentOptions, Effort } from '../shared/api';
+import { narrowPrefs, type Prefs } from '../shared/prefs';
+import { call } from './api';
+import { toast } from './components';
 
-export interface Prefs {
-  /** The agents' (review, fixes, conflicts, rebase). */
-  model: string;
-  effort: Effort;
-  /** The review scenario in Claudestrator. */
-  scenario: string | null;
-  /** Commit messages and pull request texts: one answer, so a quick model does. */
-  writer: AgentOptions;
-}
+export type { Prefs } from '../shared/prefs';
 
-const KEY = 'githor-agent-prefs';
-const model = (v: unknown, or: string): string => (typeof v === 'string' && MODELS.some((m) => m.id === v) ? v : or);
-const effort = (v: unknown, or: Effort): Effort => (EFFORTS.includes(v as Effort) ? (v as Effort) : or);
+/** Where this browser kept them before the server did: read once, to bring them over. */
+const OLD_KEY = 'githor-agent-prefs';
 
-function load(): Prefs {
-  let p: Record<string, unknown> = {};
+function kept(): unknown {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    if (v !== null && typeof v === 'object') p = v as Record<string, unknown>;
+    return JSON.parse(localStorage.getItem(OLD_KEY) ?? '{}');
   } catch {
-    /* none kept */
+    return {};
   }
-  const w = p['writer'] !== null && typeof p['writer'] === 'object' ? (p['writer'] as Record<string, unknown>) : {};
-  return { model: model(p['model'], 'sonnet'), effort: effort(p['effort'], 'medium'), scenario: typeof p['scenario'] === 'string' ? p['scenario'] : null, writer: { model: model(w['model'], 'sonnet'), effort: effort(w['effort'], 'low') } };
 }
 
-let current = load();
+let current = narrowPrefs(kept());
 const listeners = new Set<(p: Prefs) => void>();
+/** One save at a time, in the order picked: the server keeps the last. */
+let saving: Promise<unknown> = Promise.resolve();
+
+function show(next: Prefs): void {
+  current = next;
+  listeners.forEach((l) => l(next));
+}
+
+function save(p: Prefs): Promise<boolean> {
+  const done = saving.then(() => call('setPrefs', { prefs: p })).then(
+    () => true,
+    (e: unknown) => (toast('bad', `Your choice is not kept: ${e instanceof Error ? e.message : String(e)}`), false)
+  );
+  saving = done;
+  return done;
+}
+
+/** The server's prefs, before anything shows them. It has none yet: this browser's go there, and leave it. */
+export function adoptPrefs(fromServer: Prefs | null): void {
+  if (fromServer) {
+    localStorage.removeItem(OLD_KEY);
+    return show(fromServer);
+  }
+  if (localStorage.getItem(OLD_KEY) === null) return;
+  void save(current).then((ok) => ok && localStorage.removeItem(OLD_KEY));
+}
 
 export function usePrefs(): [Prefs, (p: Prefs) => void] {
   const [p, setP] = useState(current);
@@ -41,9 +55,8 @@ export function usePrefs(): [Prefs, (p: Prefs) => void] {
     return () => void listeners.delete(setP);
   }, []);
   const set = (next: Prefs): void => {
-    current = next;
-    localStorage.setItem(KEY, JSON.stringify(next));
-    listeners.forEach((l) => l(next));
+    show(next);
+    void save(next);
   };
   return [p, set];
 }

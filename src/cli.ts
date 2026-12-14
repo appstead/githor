@@ -16,6 +16,7 @@ import { processRunner, processSpawner } from './server/exec.js';
 import { GitHub } from './server/github.js';
 import { serve } from './server/http.js';
 import { Opener } from './server/opener.js';
+import { PrefsStore } from './server/prefs.js';
 import { Writer } from './server/writer.js';
 
 const USAGE = `githor: git across the repositories of a folder, with AI agents.
@@ -89,7 +90,7 @@ async function main(): Promise<number> {
 
   const token = randomBytes(24).toString('base64url');
   const server = await serve({
-    handlers: handlers({ root: args.root, version: pkg.version ?? '0.0.0', checkouts, github, agents, authoring, opener, tools: toolsNow }),
+    handlers: handlers({ root: args.root, version: pkg.version ?? '0.0.0', checkouts, github, agents, authoring, opener, tools: toolsNow, prefs: new PrefsStore() }),
     uiDir: path.join(here, '..', 'ui'),
     token,
     port: args.port,

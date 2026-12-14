@@ -1,5 +1,6 @@
 // The page's requests: each method's params narrowed from the request body, then answered by the modules.
 import type { AgentKind, AgentOptions, CleanCandidate, Method, Methods, OpenApp, PrAction, PrRef, PrTab, Tools } from '../shared/api.js';
+import { narrowPrefs } from '../shared/prefs.js';
 import type { Agents } from './agents.js';
 import type { Authoring } from './authoring.js';
 import type { Checkouts } from './checkouts.js';
@@ -8,6 +9,7 @@ import type { GitHub } from './github.js';
 import { TABS } from './github.js';
 import { obj } from './narrow.js';
 import type { Opener } from './opener.js';
+import type { PrefsStore } from './prefs.js';
 
 export type Handlers = { [M in Method]: (params: unknown) => Promise<Methods[M]['result']> };
 
@@ -70,11 +72,20 @@ export interface HandlerDeps {
   authoring: Authoring;
   opener: Opener;
   tools: () => Promise<Tools>;
+  prefs: PrefsStore;
 }
 
-export function handlers({ root, version, checkouts, github, agents, authoring, opener, tools }: HandlerDeps): Handlers {
+export function handlers({ root, version, checkouts, github, agents, authoring, opener, tools, prefs }: HandlerDeps): Handlers {
   return {
-    overview: async () => ({ root, version, tools: await tools() }),
+    overview: async () => {
+      const [t, kept] = await Promise.all([tools(), prefs.load()]);
+      return { root, version, tools: t, prefs: kept };
+    },
+    setPrefs: async (p) => {
+      const kept = narrowPrefs(obj(p)['prefs']);
+      await prefs.save(kept);
+      return kept;
+    },
     checkouts: async () => ({ repos: await checkouts.list(), at: new Date().toISOString() }),
     branches: async (p) => checkouts.branches(str(obj(p), 'repo')),
     fetchAll: async () => checkouts.fetchAll(),

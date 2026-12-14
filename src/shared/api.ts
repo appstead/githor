@@ -1,5 +1,6 @@
 // What the page may ask the server, and what it gets back. Types only: the page imports them through esbuild, the
 // server through tsc, and neither runs this file.
+import type { Prefs } from './prefs.js';
 
 /** Where a repository's `origin` points, when it is on a forge githor knows. */
 export interface Remote {
@@ -209,7 +210,9 @@ export interface AgentOptions {
 
 /** Every method: its params and its result. A method that changes something destructive takes `confirmed: true`. */
 export interface Methods {
-  overview: { params: Record<string, never>; result: { root: string; version: string; tools: Tools } };
+  /** `prefs`: null when none are kept yet. */
+  overview: { params: Record<string, never>; result: { root: string; version: string; tools: Tools; prefs: Prefs | null } };
+  setPrefs: { params: { prefs: Prefs }; result: Prefs };
   checkouts: { params: Record<string, never>; result: { repos: Repo[]; at: string } };
   branches: { params: { repo: string }; result: Branch[] };
   fetchAll: { params: Record<string, never>; result: RepoOutcome[] };

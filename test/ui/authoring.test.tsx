@@ -269,5 +269,5 @@ test('writer picker: the model and effort Claude Code writes with are kept for e
   fireEvent.click(screen.getByRole('button', { name: /Write with AI/ }));
 
   await waitFor(() => assert.deepEqual(server.of('suggestCommit')[0]?.options, { model: 'opus', effort: 'medium' }));
-  assert.deepEqual(JSON.parse(localStorage.getItem('githor-agent-prefs') ?? '{}').writer, { model: 'opus', effort: 'medium' });
+  await waitFor(() => assert.deepEqual(server.of('setPrefs').at(-1)?.prefs.writer, { model: 'opus', effort: 'medium' }, 'kept by the server'));
 });
