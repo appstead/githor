@@ -61,3 +61,17 @@ test('embedded: links and Claudestrator tasks open through the host, which can o
   fireEvent.click(screen.getByRole('button', { name: 'Open task' }));
   await waitFor(() => assert.deepEqual(posted.at(-1), { type: 'claudestrator:open-task', taskId: 't-42' }));
 });
+
+test("embedded: a shortcut the page does not handle goes to Claudestrator, for the editor's keybindings; typing does not", () => {
+  const before = posted.length;
+  fireEvent.keyDown(document.body, { key: 'p', code: 'KeyP', keyCode: 80, metaKey: true, shiftKey: true });
+  fireEvent.keyDown(document.body, { key: 'F1', code: 'F1', keyCode: 112 });
+  fireEvent.keyDown(document.body, { key: 'r', code: 'KeyR', keyCode: 82 });
+  const handled = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+  handled.preventDefault();
+  document.body.dispatchEvent(handled);
+  assert.deepEqual(posted.slice(before), [
+    { type: 'claudestrator:keydown', key: 'p', code: 'KeyP', keyCode: 80, ctrlKey: false, metaKey: true, altKey: false, shiftKey: true, repeat: false },
+    { type: 'claudestrator:keydown', key: 'F1', code: 'F1', keyCode: 112, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false },
+  ]);
+});

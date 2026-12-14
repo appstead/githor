@@ -20,6 +20,8 @@ const server = fakeServer({
   runs: () => [],
   checkouts: () => ({ repos: [repo()], at: new Date().toISOString() }),
 });
+const posted: unknown[] = [];
+window.parent.postMessage = ((message: unknown) => void posted.push(message)) as typeof window.postMessage;
 await import('../../src/ui/main');
 await screen.findByText(/^Showing/);
 
@@ -93,4 +95,10 @@ test('app: toasts show at most four, eight details each, and go after a while: a
     timers.restore();
   }
   assert.ok(server.calls.length > 0);
+});
+
+test('app: on its own, a shortcut is the browser\'s: nothing is posted to a window around it', () => {
+  fireEvent.keyDown(document.body, { key: 'p', code: 'KeyP', keyCode: 80, metaKey: true, shiftKey: true });
+  fireEvent.keyDown(document.body, { key: 'F1', code: 'F1', keyCode: 112 });
+  assert.deepEqual(posted, []);
 });
