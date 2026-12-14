@@ -7,6 +7,7 @@ import { themeOf } from '../shared/theme';
 import { call, embedded, startPage } from './api';
 import { Checkouts } from './checkouts';
 import { asks, Dialog, Icon, toasts, type Ask, type Toast } from './components';
+import { passShortcuts } from './keys';
 import { Pulls } from './pulls';
 import { Runs } from './runs';
 
@@ -139,6 +140,7 @@ if (embedded) {
     for (const [k, v] of Object.entries(theme.vars)) root.setProperty(k, v);
   });
   window.parent.postMessage({ type: 'claudestrator:ready' }, '*');
+  passShortcuts();
 }
 
 render(<App />, document.getElementById('app')!);
