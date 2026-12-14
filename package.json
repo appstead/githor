@@ -2,7 +2,7 @@
   "name": "githor",
   "version": "0.1.0",
   "description": "Git across many repositories, with AI agents: checkouts and pull requests, on its own or as a Claudestrator plugin",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "bin": {
     "githor": "dist/src/cli.js"
