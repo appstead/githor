@@ -75,5 +75,6 @@ export function themeOf(data: unknown): Theme | null {
   // High contrast tells a card by its edge, not by its ground.
   const edge = colour('border-strong');
   if (kind === 'high-contrast' && edge) vars['--gh-card-edge'] = edge;
+  if (kind === 'light') vars['--gh-shadow'] = '0 12px 40px rgb(50 40 70 / 18%)';
   return { scheme: kind === 'light' ? 'light' : 'dark', vars };
 }
