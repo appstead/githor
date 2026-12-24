@@ -17,7 +17,7 @@ export const repo = (over: Partial<Repo> = {}): Repo => ({
   ...over,
 });
 
-export const branch = (over: Partial<Branch> = {}): Branch => ({ name: 'feat/x', current: false, upstream: 'origin/feat/x', gone: false, ahead: 0, behind: 0, merged: false, committedAt: 0, ...over });
+export const branch = (over: Partial<Branch> = {}): Branch => ({ name: 'feat/x', current: false, upstream: 'origin/feat/x', gone: false, ahead: 0, behind: 0, merged: false, unique: null, committedAt: 0, ...over });
 
 export const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   owner: 'acme',
@@ -29,7 +29,11 @@ export const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   draft: false,
   review: 'none',
   checks: 'passing',
+  failedChecks: 0,
+  totalChecks: 0,
   merge: 'mergeable',
+  behind: false,
+  asked: false,
   labels: [],
   updatedAt: new Date().toISOString(),
   head: 'feat/things',
@@ -55,5 +59,8 @@ export function rebaseRun(over: Partial<Run> = {}): Run {
   const { pr: _pr, ...rest } = run({ kind: 'rebase', status: 'rebasing' });
   return { ...rest, branch: { repo: 'api', name: 'feat/x', onto: 'main' }, ...over };
 }
+
+/** The runs as a page is given them when a test is not about them. */
+export const noRuns = { runs: [], watched: null, watch: () => undefined };
 
 export const counts = { assigned: 0, review: 0, mine: 0, open: 0, drafts: 0 };

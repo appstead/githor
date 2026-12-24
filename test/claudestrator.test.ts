@@ -57,13 +57,16 @@ test('claudestrator: each command names the workspace and asks for JSON; the las
   const { calls, cs } = fake((args) => {
     if (args[0] === 'scenarios') return ok('loading library…\n[{"id":"pr-review","label":"PR review"}]\n');
     if (args[0] === 'start') return ok('{"taskId":"t-1","created":true}');
-    if (args[0] === 'tasks') return ok('[{"taskId":"t-1","state":"waiting","status":"Approve"}]');
+    if (args[0] === 'tasks') return ok('[{"taskId":"t-1","state":"waiting","status":"Approve","title":"Add it","branch":"feat/x","repos":["api"]},{"taskId":"t-2","state":"queued"}]');
     return ok('{}');
   });
 
   assert.deepEqual(await cs.scenarios(), [{ id: 'pr-review', label: 'PR review', description: '' }]);
   assert.deepEqual(await cs.start({ url: 'https://github.com/acme/api/pull/7', scenario: 'pr-review' }), { taskId: 't-1', skipped: null, created: true });
-  assert.deepEqual([...(await cs.tasks()).entries()], [['t-1', { state: 'waiting', status: 'Approve' }]]);
+  assert.deepEqual([...(await cs.tasks()).entries()], [
+    ['t-1', { state: 'waiting', status: 'Approve', title: 'Add it', branch: 'feat/x', repos: ['api'] }],
+    ['t-2', { state: 'running', status: '', title: '', branch: '', repos: [] }],
+  ]);
   await cs.stop('t-1');
 
   assert.deepEqual(calls.map((c) => c.args), [

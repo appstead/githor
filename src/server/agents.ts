@@ -131,6 +131,12 @@ export class Agents {
     await Promise.all(dead.map((d) => fs.promises.rm(path.join(this.#base, d.name), { recursive: true, force: true })));
   }
 
+  /** The unfinished Claudestrator tasks that work in a repository, by their branch. An unreachable one has none. */
+  async tasksIn(repo: string): Promise<Map<string, { id: string; title: string }>> {
+    const tasks = await this.#d.claudestrator?.tasks().catch(() => null);
+    return new Map([...(tasks ?? [])].flatMap(([id, t]) => (t.branch && t.state !== 'done' && t.repos.includes(repo) ? [[t.branch, { id, title: t.title }] as const] : [])));
+  }
+
   async scenarios(): Promise<Scenario[]> {
     return this.#d.claudestrator ? this.#d.claudestrator.scenarios() : [];
   }

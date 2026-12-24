@@ -26,6 +26,8 @@ await esbuild.build({
   logLevel: 'warning',
 });
 for (const f of ['index.html', 'styles.css']) fs.copyFileSync(path.join(root, 'src', 'ui', f), path.join(ui, f));
+// The dashboard's typeface, so that the page reads as one with it; its Latin part and its Cyrillic one.
+for (const set of ['latin', 'cyrillic']) fs.copyFileSync(path.join(root, 'node_modules', '@fontsource-variable', 'onest', 'files', `onest-${set}-wght-normal.woff2`), path.join(ui, `onest-${set}.woff2`));
 
 // Each test is bundled with the page's code; packages stay outside, so Preact is one copy for the page and Testing
 // Library. `./dom` stays a module of its own: imported first, it gives the others a DOM before they read it.

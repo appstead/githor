@@ -28,11 +28,12 @@ const RUN_LOG_KEEP = 20_000;
 export const LOGS_KEEP = 100_000;
 
 const PR_FIELDS = `... on PullRequest {
-  number title url isDraft updatedAt headRefName baseRefName mergeable reviewDecision isCrossRepository
+  number title url isDraft updatedAt headRefName baseRefName mergeable mergeStateStatus reviewDecision isCrossRepository
   author { login }
   repository { name owner { login } }
   labels(first: 10) { nodes { name } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 1) { checkRunCount checkRunCountsByState { state count } statusContextCount statusContextCountsByState { state count } } } } } }
+  reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
 }`;
 
 export function searchQuery(tabs: readonly PrTab[], shown: PrTab): string {
@@ -49,6 +50,18 @@ const REVIEW: Record<string, ReviewState> = { APPROVED: 'approved', CHANGES_REQU
 const CHECKS: Record<string, ChecksState> = { SUCCESS: 'passing', FAILURE: 'failing', ERROR: 'failing', PENDING: 'pending', EXPECTED: 'pending' };
 const MERGE: Record<string, MergeState> = { MERGEABLE: 'mergeable', CONFLICTING: 'conflicting' };
 
+/** How a check may end that is a failure of it. */
+const FAILED = new Set(['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED']);
+
+/** Of a commit's checks, GitHub Actions' and others': how many failed, of how many that were not skipped. */
+function checkCounts(contexts: unknown): { failedChecks: number; totalChecks: number } {
+  const c = obj(contexts);
+  const byState = [...arr(c['checkRunCountsByState']), ...arr(c['statusContextCountsByState'])].map(obj);
+  const failedChecks = byState.filter((s) => FAILED.has(str(s['state']))).reduce((n, s) => n + (Number(s['count']) || 0), 0);
+  const skipped = byState.filter((s) => str(s['state']) === 'SKIPPED').reduce((n, s) => n + (Number(s['count']) || 0), 0);
+  return { failedChecks, totalChecks: Math.max((Number(c['checkRunCount']) || 0) + (Number(c['statusContextCount']) || 0) - skipped, 0) };
+}
+
 export interface SearchResult {
   viewer: string;
   counts: Record<PrTab, number>;
@@ -59,6 +72,7 @@ export interface SearchResult {
 /** gh's JSON, narrowed: a node that is not a pull request (it cannot be, but the type allows it) is left out. */
 export function parseSearch(json: unknown, localOf: (owner: string, name: string) => string | null): SearchResult {
   const data = obj(obj(json)['data']);
+  const viewer = str(obj(data['viewer'])['login']);
   const counts = Object.fromEntries(TABS.map((t) => [t, Number(obj(data[t])['issueCount']) || 0])) as Record<PrTab, number>;
   const items = obj(data['items']);
   const prs = arr(items['nodes']).flatMap((n): PullRequest[] => {
@@ -80,7 +94,10 @@ export function parseSearch(json: unknown, localOf: (owner: string, name: string
         draft: p['isDraft'] === true,
         review: REVIEW[str(p['reviewDecision'])] ?? 'none',
         checks: CHECKS[str(rollup['state'])] ?? 'none',
+        ...checkCounts(rollup['contexts']),
         merge: MERGE[str(p['mergeable'])] ?? 'unknown',
+        behind: str(p['mergeStateStatus']) === 'BEHIND',
+        asked: Boolean(viewer) && arr(obj(p['reviewRequests'])['nodes']).some((n2) => str(obj(obj(n2)['requestedReviewer'])['login']) === viewer),
         labels: arr(obj(p['labels'])['nodes']).map((l) => str(obj(l)['name'])).filter(Boolean),
         updatedAt: str(p['updatedAt']),
         head: str(p['headRefName']),
@@ -90,7 +107,7 @@ export function parseSearch(json: unknown, localOf: (owner: string, name: string
       },
     ];
   });
-  return { viewer: str(obj(data['viewer'])['login']), counts, total: Number(items['issueCount']) || prs.length, items: prs };
+  return { viewer, counts, total: Number(items['issueCount']) || prs.length, items: prs };
 }
 
 export interface PrDetails {

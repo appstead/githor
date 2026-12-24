@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AgentOptions, CommitMessage, FileChange, FileKind, PrDescription, PrDraft, PrRef, Repo, RepoOutcome } from '../shared/api.js';
-import type { Checkouts } from './checkouts.js';
+import { pushArgs, type Checkouts } from './checkouts.js';
 import { ApiError } from './errors.js';
 import { why } from './exec.js';
 import { checkRef, type GitHub } from './github.js';
@@ -138,8 +138,7 @@ export class Authoring {
       if (c.code !== 0) return { repo, ok: false, message: `not committed: ${why(c)}` };
       const subject = text.split('\n')[0] ?? '';
       if (!push) return { repo, ok: true, message: `committed: ${subject}` };
-      const args = r.upstream && !r.gone ? ['push', '--quiet'] : ['push', '--quiet', '-u', 'origin', `refs/heads/${r.branch!}:refs/heads/${r.branch!}`];
-      const p = await this.#d.checkouts.git(repo, args, { timeoutMs: NETWORK_MS });
+      const p = await this.#d.checkouts.git(repo, pushArgs(r.branch!, r), { timeoutMs: NETWORK_MS });
       return p.code === 0 ? { repo, ok: true, message: `committed and pushed: ${subject}` } : { repo, ok: false, message: `committed, but the push was refused: ${why(p)}` };
     });
   }

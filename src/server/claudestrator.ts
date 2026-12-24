@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Scenario } from '../shared/api.js';
 import { ApiError } from './errors.js';
 import { why, type Runner } from './exec.js';
-import { obj, str } from './narrow.js';
+import { arr, obj, str } from './narrow.js';
 
 export interface ClaudestratorCli {
   command: string;
@@ -61,15 +61,24 @@ export function parseStarted(json: unknown): Started {
 
 export type TaskState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped';
 
-/** Each task's state by its id: `waiting` for an answer, `running` for anything still under way. */
-export function parseTasks(json: unknown): Map<string, { state: TaskState; status: string }> {
-  const out = new Map<string, { state: TaskState; status: string }>();
+/** A task as `claudestrator tasks` lists it; an older one leaves out its branch and repositories. */
+export interface TaskLine {
+  state: TaskState;
+  status: string;
+  title: string;
+  branch: string;
+  repos: string[];
+}
+
+/** Each task by its id: `waiting` for an answer, `running` for anything still under way. */
+export function parseTasks(json: unknown): Map<string, TaskLine> {
+  const out = new Map<string, TaskLine>();
   for (const t of Array.isArray(json) ? json : []) {
     const o = obj(t);
     const id = str(o['taskId']);
     const raw = str(o['state']);
     const state: TaskState = raw === 'done' || raw === 'failed' || raw === 'stopped' || raw === 'waiting' ? raw : 'running';
-    if (id) out.set(id, { state, status: str(o['status']) });
+    if (id) out.set(id, { state, status: str(o['status']), title: str(o['title']), branch: str(o['branch']), repos: arr(o['repos']).map(str).filter(Boolean) });
   }
   return out;
 }
@@ -108,7 +117,7 @@ export class Claudestrator {
     return parseStarted(await this.#json(['start', url, '--scenario', scenario, '--once']));
   }
 
-  async tasks(): Promise<Map<string, { state: TaskState; status: string }>> {
+  async tasks(): Promise<Map<string, TaskLine>> {
     return parseTasks(await this.#json(['tasks']));
   }
 

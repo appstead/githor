@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import type { Run } from '../src/shared/api.js';
 import { Agents, privateDir, type AgentsDeps } from '../src/server/agents.js';
+import type { TaskLine } from '../src/server/claudestrator.js';
 import { Checkouts } from '../src/server/checkouts.js';
 import { processRunner, type Live, type RunResult, type Runner, type Spawner } from '../src/server/exec.js';
 import { git, pushCommit, tmp, world, write } from './helpers.js';
@@ -215,7 +216,7 @@ test("review with Claudestrator: a task of its engine, followed by its state; gi
     claudestrator: {
       scenarios: async () => [{ id: 'pr-review', label: 'PR review', description: '' }],
       start: async (s) => (started.push(s), { taskId: 'pr-review-1', created: true, skipped: null }),
-      tasks: async () => new Map([['pr-review-1', { state, status: state === 'done' ? 'Reviewed: 2 findings' : 'Reviewing' }]]),
+      tasks: async () => new Map([['pr-review-1', { state, status: state === 'done' ? 'Reviewed: 2 findings' : 'Reviewing', title: 'PR 1', branch: '', repos: [] }]]),
       stop: async () => undefined,
     },
   });
@@ -586,7 +587,9 @@ test('worktrees: a base folder githor may not use fails the run, and the next ru
   assert.equal((await until(a, second.id, ['done', 'failed'])).state, 'done');
 });
 
-function engine(tasks: () => Promise<Map<string, { state: 'running' | 'waiting' | 'done' | 'failed' | 'stopped'; status: string }>>, started: { created: boolean; skipped: 'running' | 'reviewed' | null } = { created: true, skipped: null }) {
+const task = (over: Partial<TaskLine> = {}): TaskLine => ({ state: 'running', status: '', title: 'A task', branch: '', repos: [], ...over });
+
+function engine(tasks: () => Promise<Map<string, TaskLine>>, started: { created: boolean; skipped: 'running' | 'reviewed' | null } = { created: true, skipped: null }) {
   const stopped: string[] = [];
   const cs: NonNullable<AgentsDeps['claudestrator']> = {
     scenarios: async () => [{ id: 'pr-review', label: 'PR review', description: '' }],
@@ -598,11 +601,11 @@ function engine(tasks: () => Promise<Map<string, { state: 'running' | 'waiting' 
 }
 
 test("claudestrator: a task that waits for you says so; one that runs says what it does, or that it runs", async () => {
-  const waiting = engine(async () => new Map([['task-1', { state: 'waiting' as const, status: 'Approve the push' }]])).a;
+  const waiting = engine(async () => new Map([['task-1', task({ state: 'waiting', status: 'Approve the push' })]])).a;
   await waiting.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
   assert.equal((await waiting.list())[0]?.status, 'waits for your answer in Claudestrator: Approve the push');
 
-  const running = engine(async () => new Map([['task-1', { state: 'running' as const, status: '' }]])).a;
+  const running = engine(async () => new Map([['task-1', task()]])).a;
   await running.start({ pr: PR, kind: 'review', scenario: 'pr-review', options: OPTIONS });
   assert.equal((await running.list())[0]?.status, 'runs in Claudestrator');
 
@@ -683,4 +686,11 @@ test('rebase: one that stops more than a hundred times is given up, to be rebase
 
   assert.deepEqual([end?.state, end?.status], ['failed', 'more than 100 stops: rebase it by hand']);
   assert.equal(claude.calls.length, 100);
+});
+
+test("claudestrator: the unfinished tasks of a repository, by the branch each works on; an unreachable one has none", async () => {
+  const { a } = engine(async () => new Map([['SHOP-1', task({ title: 'Guest checkout', branch: 'feat/guest', repos: ['api', 'web'] })], ['SHOP-2', task({ branch: 'feat/old', repos: ['api'], state: 'done' })], ['SHOP-3', task({ branch: 'feat/b', repos: ['web'] })], ['SHOP-4', task({ repos: ['api'] })]]));
+  assert.deepEqual([...(await a.tasksIn('api'))], [['feat/guest', { id: 'SHOP-1', title: 'Guest checkout' }]]);
+  assert.equal((await engine(() => Promise.reject(new Error('gone'))).a.tasksIn('api')).size, 0);
+  assert.equal((await agents({ root: tmp('githor-none-'), spawner: fakeClaude(() => undefined) }).tasksIn('api')).size, 0);
 });

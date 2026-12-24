@@ -292,3 +292,55 @@ test('checkouts: GitHub repositories by owner and name, in any case; their owner
   assert.throws(() => c.git('nope', ['status']), { code: 'no_repo' });
   assert.equal(c.root, w.root);
 });
+
+test('push: the current branch goes to origin as it is, once confirmed; one origin has more of is refused, never forced', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const b = w.clone('b');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  git(a, 'switch', '-q', '-c', 'feat/x');
+  write(a, 'x.txt', 'x\n');
+  git(a, 'add', '.');
+  git(a, 'commit', '-q', '-m', 'x');
+  await assert.rejects(c.pushRepo('a', false), { code: 'needs_confirmation' });
+  assert.deepEqual(await c.pushRepo('a', true), { repo: 'a', ok: true, message: 'pushed feat/x' });
+  assert.equal(git(a, 'rev-parse', '--abbrev-ref', '@{u}').trim(), 'origin/feat/x', 'a new branch follows its own there');
+
+  git(b, 'fetch', '-q');
+  pushCommit({ dir: b, branch: 'feat/x', file: 'theirs.txt', text: 'y\n' });
+  write(a, 'x.txt', 'mine\n');
+  git(a, 'commit', '-q', '-am', 'mine');
+  const refused = await c.pushRepo('a', true);
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /^the push was refused/);
+
+  git(a, 'switch', '-q', '--detach');
+  assert.match((await c.pushRepo('a', true)).message, /HEAD is detached/);
+});
+
+test('branches: a gone branch says how many commits are only on it; others are not counted', async () => {
+  const w = world();
+  const a = w.clone('a');
+  git(a, 'switch', '-q', '-c', 'spike');
+  git(a, 'push', '-q', '-u', 'origin', 'spike');
+  write(a, 's.txt', 's\n');
+  git(a, 'add', '.');
+  git(a, 'commit', '-q', '-m', 's');
+  git(a, 'push', '-q', 'origin', '--delete', 'spike');
+  git(a, 'switch', '-q', 'main');
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+  assert.deepEqual((await c.branches('a')).map((b) => [b.name, b.gone, b.unique]).sort(), [['main', false, null], ['spike', true, 1]]);
+});
+
+test('fetched: when the repository fetched longest ago was; none ever, null', async () => {
+  const w = world();
+  const [a, b] = [w.clone('a'), w.clone('b')];
+  const c = new Checkouts({ root: w.root, runner: processRunner() });
+  await c.list();
+  assert.equal(await c.fetchedAt(), null);
+  git(a, 'fetch', '-q');
+  git(b, 'fetch', '-q');
+  fs.utimesSync(path.join(b, '.git', 'FETCH_HEAD'), new Date(1000), new Date(1000));
+  assert.equal(await c.fetchedAt(), new Date(1000).toISOString());
+});

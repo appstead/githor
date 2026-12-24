@@ -17,6 +17,18 @@ const PATHS: Record<string, string> = {
   spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6',
   down: 'M6 9l6 6 6-6',
   code: 'M8 8l-4 4 4 4M16 8l4 4-4 4',
+  user: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0M6.2 18.4a6 6 0 0 1 11.6 0',
+  dots: 'M12 12h.01M19 12h.01M5 12h.01',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16M21 21l-4.35-4.35',
+  filter: 'M3 6h18M7 12h10M10 18h4',
+  done: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M16 9l-5.5 5.5L8 12',
+  failed: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M15 9l-6 6M9 9l6 6',
+  todo: 'M10.1 2.18a10 10 0 0 1 3.8 0M13.9 21.82a10 10 0 0 1-3.8 0M17.61 3.72a10 10 0 0 1 2.69 2.7M2.18 13.9a10 10 0 0 1 0-3.8M20.28 17.61a10 10 0 0 1-2.7 2.69M21.82 10.1a10 10 0 0 1 0 3.8M3.72 6.39a10 10 0 0 1 2.7-2.69M6.39 20.28a10 10 0 0 1-2.69-2.7',
+  working: 'M12 2v4M16.2 7.8l2.9-2.9M18 12h4M16.2 16.2l2.9 2.9M12 18v4M4.9 19.1l2.9-2.9M2 12h4M4.9 4.9l2.9 2.9',
+  conflict: 'M12 6h4a2 2 0 0 1 2 2v7M6 12v9M9 3 3 9M9 9 3 3M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6',
+  download: 'M12 3v12m0 0-4-4m4 4 4-4M5 21h14',
+  clean: 'M19 11V8a1 1 0 0 0-1-1h-3V4a3 3 0 0 0-6 0v3H6a1 1 0 0 0-1 1v3zM5 11l-2 10h18l-2-10M9 21v-4M15 21v-4',
+  shield: 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM9 12l2 2 4-4',
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -28,7 +40,7 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
 }
 
 /** A button that opens a panel under it; a click outside or Escape closes it. */
-export function Menu({ label, children, title }: { label: ComponentChildren; children: (close: () => void) => ComponentChildren; title?: string }) {
+export function Menu({ label, children, title, look = 'btn' }: { label: ComponentChildren; children: (close: () => void) => ComponentChildren; title?: string; look?: 'btn' | 'btn line' | 'btn ghost' | 'dots' }) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const [left, setLeft] = useState(false);
@@ -68,9 +80,9 @@ export function Menu({ label, children, title }: { label: ComponentChildren; chi
   };
   return (
     <div class="menu-wrap" ref={wrap}>
-      <button class="btn sm" onClick={toggle} aria-expanded={open} aria-haspopup="menu" title={title}>
+      <button class={look === 'dots' ? 'btn ghost sm icon' : `${look} sm`} onClick={toggle} aria-expanded={open} aria-haspopup="menu" title={title} {...(look === 'dots' && { 'aria-label': title })}>
         {label}
-        <Icon name="down" size={13} />
+        {look !== 'dots' && <Icon name="down" size={14} />}
       </button>
       {open && (
         <div class={`menu ${up ? 'up' : ''} ${left ? 'left' : ''}`} role="menu" ref={panel}>
@@ -141,7 +153,10 @@ export function toast(kind: Toast['kind'], text: string, details?: string[]): vo
   toasts.emit({ id: ++toastId, kind, text, ...(details && details.length && { details }) });
 }
 
-/** A run of an agent started: the runs panel opens and follows it. */
+/** The page on screen is to be read again: the header's button, or the r key. */
+export const reload = channel<void>();
+
+/** A run of an agent started: its card opens and follows it. */
 export const runStarted = channel<string>();
 
 export function ago(iso: string, now = Date.now()): string {
@@ -149,9 +164,13 @@ export function ago(iso: string, now = Date.now()): string {
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)} d ago`;
+  if (s < 86400 * 2) return 'yesterday';
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} days ago`;
   return new Date(iso).toLocaleDateString();
 }
+
+/** `ago` for a narrow column. */
+export const since = (iso: string, now?: number): string => ago(iso, now).replace(/ ago$/, '');
 
 export const clock = (iso: string): string => new Date(iso).toLocaleTimeString();
 

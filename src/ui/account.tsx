@@ -1,10 +1,10 @@
-// The GitHub account gh acts as, always in sight: switched here (`gh auth switch --hostname <host> --user <login>`), or
-// in a terminal, which the page notices within seconds.
+// The GitHub account gh acts as, always in sight in the header: switched here (`gh auth switch --hostname <host> --user
+// <login>`), or in a terminal, which the page notices within seconds.
 import { useEffect, useState } from 'preact/hooks';
 
 import type { GhAccount, GhAccounts } from '../shared/api';
 import { call } from './api';
-import { attempt, channel, Menu, toast } from './components';
+import { attempt, channel, Icon, Menu, toast } from './components';
 
 /** The active GitHub account changed: what gh searches as is someone else's now. */
 export const accountChanged = channel<string>();
@@ -51,28 +51,39 @@ function useAccounts(): [GhAccounts | null, (next: GhAccounts) => void] {
 /** What a switch on this page gave, to every chip shown. */
 const switched = channel<GhAccounts>();
 
-export function AccountChip() {
+export interface Account {
+  active: GhAccount | null;
+  others: GhAccount[];
+  label: string;
+  tip: string;
+  error: string | null;
+  use: (a: GhAccount) => Promise<void>;
+}
+
+export function useAccount(): Account {
   const [accounts, set] = useAccounts();
   const active = activeOf(accounts);
   const others = (accounts?.accounts ?? []).filter((a) => a !== active);
-  const label = !accounts ? 'GitHub…' : active ? active.login : 'not signed in';
-  const state = !accounts ? '' : active && active.ok ? 'ok' : 'bad';
+  const label = !accounts ? 'GitHub…' : active ? active.login : 'Not signed in';
   const tip = accounts?.error ?? (active ? `gh acts as ${active.login} on ${active.host}${active.ok ? '' : ': its token no longer works'}` : 'gh is signed in to no account');
 
-  const use = async (a: GhAccount, close: () => void): Promise<void> => {
-    close();
+  const use = async (a: GhAccount): Promise<void> => {
     const next = await attempt(() => call('switchAccount', { host: a.host, login: a.login }));
     if (next) set(next);
   };
+  return { active, others, label, tip, error: accounts?.error ?? null, use };
+}
 
+export function AccountChip({ account }: { account: Account }) {
+  const { active, others, label, tip, error, use } = account;
   return (
     <Menu
       title={tip}
       label={
         <span class="account">
-          <span class={`dot ${state}`} />
-          <span class="muted">GitHub</span>
-          <b>{label}</b>
+          <Icon name="user" />
+          {label}
+          {active && !active.ok && <span class="dot bad" />}
         </span>
       }
     >
@@ -86,14 +97,14 @@ export function AccountChip() {
               <span class="muted small">{active.host}</span>
             </div>
           ) : (
-            <p class="muted small account-row">{accounts?.error ?? 'No account: run gh auth login in a terminal.'}</p>
+            <p class="muted small account-row">{error ?? 'No account: run gh auth login in a terminal.'}</p>
           )}
           {others.length > 0 && (
             <>
               <hr />
               <h6>Switch to</h6>
               {others.map((a) => (
-                <button class="menu-item" role="menuitem" key={`${a.host} ${a.login}`} onClick={() => void use(a, close)}>
+                <button class="menu-item" role="menuitem" key={`${a.host} ${a.login}`} onClick={() => (close(), void use(a))}>
                   <b>{a.login}</b>
                   <span>
                     {a.host}

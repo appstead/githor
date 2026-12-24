@@ -38,7 +38,7 @@ test('search: a pull request with its review, checks, conflicts, labels and loca
   const r = parseSearch(json, (o, n) => (o === 'acme' && n === 'api' ? 'api-checkout' : null));
   assert.deepEqual(r.counts, { assigned: 0, review: 1, mine: 6, open: 21, drafts: 8 });
   assert.equal(r.items.length, 1, 'a node that is no pull request is left out');
-  assert.deepEqual(r.items[0], { owner: 'acme', repo: 'api', number: 504, title: 'feat: serve several operators', url: 'https://github.com/acme/api/pull/504', author: 'dev', draft: false, review: 'required', checks: 'failing', merge: 'conflicting', labels: ['bug'], updatedAt: '2026-12-11T10:00:00Z', head: 'feat/x', base: 'main', fork: false, local: 'api-checkout' });
+  assert.deepEqual(r.items[0], { owner: 'acme', repo: 'api', number: 504, title: 'feat: serve several operators', url: 'https://github.com/acme/api/pull/504', author: 'dev', draft: false, review: 'required', checks: 'failing', failedChecks: 0, totalChecks: 0, merge: 'conflicting', behind: false, asked: false, labels: ['bug'], updatedAt: '2026-12-11T10:00:00Z', head: 'feat/x', base: 'main', fork: false, local: 'api-checkout' });
   const bare = parseSearch({ data: { items: { nodes: [node({ commits: { nodes: [] }, reviewDecision: null, mergeable: 'UNKNOWN', author: null })] } } }, () => null).items[0]!;
   assert.deepEqual([bare.checks, bare.review, bare.merge, bare.author], ['none', 'none', 'unknown', 'ghost']);
 });
@@ -65,7 +65,7 @@ test('claudestrator: scenarios, a started task and task states read from --json'
   assert.equal(parseStarted({ taskId: 't-1', created: false, skipped: 'reviewed' }).skipped, 'reviewed');
   assert.throws(() => parseStarted({}));
   const tasks = parseTasks([{ taskId: 'a', state: 'done', status: 'Done' }, { taskId: 'b', state: 'waiting', status: 'Approve push' }, { taskId: 'c', state: 'elsewhere' }]);
-  assert.deepEqual([...tasks.entries()], [['a', { state: 'done', status: 'Done' }], ['b', { state: 'waiting', status: 'Approve push' }], ['c', { state: 'running', status: '' }]]);
+  assert.deepEqual([...tasks].map(([id, t]) => [id, t.state, t.status]), [['a', 'done', 'Done'], ['b', 'waiting', 'Approve push'], ['c', 'running', '']]);
 });
 
 test("claude: stream-json becomes lines a person can follow; what is not JSON is kept", () => {

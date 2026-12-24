@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
-import type { Method, Reply } from '../shared/api.js';
+import type { Method, News, Reply } from '../shared/api.js';
 import type { Handlers } from './api.js';
 import { ApiError } from './errors.js';
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json', '.woff2': 'font/woff2' };
 const MAX_BODY = 1024 * 1024;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
@@ -17,6 +17,8 @@ export interface ServeArgs {
   handlers: Handlers;
   uiDir: string;
   token: string;
+  /** What Claudestrator asks for its side rail and Home; null: nothing to say. */
+  news: () => Promise<News | null>;
   /** 0: any free port. */
   port: number;
   log: (line: string) => void;
@@ -51,7 +53,7 @@ function body(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
-export function serve({ handlers, uiDir, token, port, log }: ServeArgs): Promise<{ port: number; close: () => Promise<void> }> {
+export function serve({ handlers, uiDir, token, port, log, news }: ServeArgs): Promise<{ port: number; close: () => Promise<void> }> {
   // Whatever a request makes fail is answered and logged: a page anywhere can send one, and it never ends the process.
   const server = http.createServer((req, res) => {
     answer(req, res).catch((e: unknown) => {
@@ -97,8 +99,12 @@ export function serve({ handlers, uiDir, token, port, log }: ServeArgs): Promise
       return send(res, 200, 'application/json', JSON.stringify(reply));
     }
     if (req.method !== 'GET') return send(res, 405, 'text/plain', 'GET only');
+    if (url.pathname === '/claudestrator/news') {
+      if (!sameToken(String(req.headers['x-claudestrator-token'] ?? ''), token)) return send(res, 403, 'text/plain', 'no token');
+      return send(res, 200, 'application/json', JSON.stringify(await news()));
+    }
     const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (!/^[a-z.]+$/.test(file) || !TYPES[path.extname(file)]) return send(res, 404, 'text/plain', 'not found');
+    if (!/^[a-z0-9.-]+$/.test(file) || !TYPES[path.extname(file)]) return send(res, 404, 'text/plain', 'not found');
     const data = await fs.promises.readFile(path.join(uiDir, file)).catch(() => null);
     if (!data) return send(res, 404, 'text/plain', 'not found');
     send(res, 200, TYPES[path.extname(file)]!, data, file === 'index.html' ? { 'content-security-policy': CSP } : {});

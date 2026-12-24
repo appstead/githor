@@ -2,24 +2,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 
 import type { Branch, CleanCandidate, Repo, RepoOutcome } from '../shared/api';
-import { call } from './api';
-import { AccountChip } from './account';
+import { call, embedded } from './api';
 import { CommitDialog, CreatePrDialog } from './authoring';
-import { attempt, clock, confirm, copy, Dialog, Icon, runStarted, toast } from './components';
+import { ago, attempt, confirm, copy, Dialog, Icon, Menu, MenuItem, reload, runStarted, toast } from './components';
+import { newsChanged } from './host';
 import { usePrefs } from './prefs';
+import { Runs, type RunsState } from './runs';
 
 function changesText(r: Repo): string {
   const c = r.changes;
   const parts = [c.conflicted && `${c.conflicted} conflicted`, c.staged && `${c.staged} staged`, c.modified && `${c.modified} modified`, c.untracked && `${c.untracked} untracked`].filter(Boolean);
-  return parts.length ? parts.join(', ') : 'clean';
+  return parts.length ? parts.join(', ') : 'Clean';
 }
 
+const isDirty = (r: Repo): boolean => Object.values(r.changes).some((n) => n > 0);
+const commits = (n: number): string => `${n} commit${n === 1 ? '' : 's'}`;
+
 function Sync({ ahead, behind, gone, upstream }: { ahead: number; behind: number; gone: boolean; upstream: string | null }) {
-  if (gone) return <span class="sync faint" title="Its upstream was deleted: the pull request was likely merged">[gone]</span>;
-  if (!upstream) return <span class="sync faint" title="No upstream branch">—</span>;
+  if (gone) return <span class="faint" title="Its upstream was deleted: the pull request was likely merged">No branch there</span>;
+  if (!upstream) return <span class="faint" title="No upstream branch">Not pushed</span>;
   return (
     <span class="sync" title={`${ahead} to push, ${behind} to pull from ${upstream}`}>
-      <span class={ahead ? 'ahead' : ''}>↑{ahead}</span> <span class={behind ? 'behind' : ''}>↓{behind}</span>
+      <span class={ahead ? 'ahead' : ''}>↑ {ahead}</span> <span class={behind ? 'behind' : ''}>↓ {behind}</span>
     </span>
   );
 }
@@ -31,37 +35,57 @@ function report(what: string, out: RepoOutcome[]): void {
   else toast('bad', `${what}: ${failed.length} of ${out.length} failed`, failed.map((f) => `${f.repo}: ${f.message}`));
 }
 
+/** A repository's branches, as rows under its own. */
 function Branches({ repo, at, onChanged }: { repo: Repo; at: string; onChanged: () => void }) {
   const [list, setList] = useState<Branch[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [prFrom, setPrFrom] = useState<string | null>(null);
-  const [prefs] = usePrefs();
   const load = useCallback(() => void attempt(() => call('branches', { repo: repo.name })).then((b) => b && setList(b)), [repo.name]);
   // Read again with each read of the checkouts (Refresh, a fetch, back to the window).
   useEffect(load, [load, at]);
+  if (!list) {
+    return (
+      <tr class="branch">
+        <td colSpan={5} class="faint">
+          Reading branches…
+        </td>
+      </tr>
+    );
+  }
+  return (
+    <>
+      {list.map((b) => (
+        <BranchRow key={b.name} repo={repo} b={b} load={load} onChanged={onChanged} />
+      ))}
+    </>
+  );
+}
 
-  const checkout = async (b: Branch): Promise<void> => {
-    setBusy(b.name);
+function BranchRow({ repo, b, load, onChanged }: { repo: Repo; b: Branch; load: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
+  const [prefs] = usePrefs();
+  const onto = repo.defaultBranch ?? 'main';
+
+  const checkout = async (): Promise<void> => {
+    setBusy(true);
     const r = await attempt(() => call('checkout', { repo: repo.name, branch: b.name }));
-    setBusy(null);
+    setBusy(false);
     if (r) toast(r.ok ? 'ok' : 'bad', `${repo.name}: ${r.message}`);
     onChanged();
   };
-  const remove = async (b: Branch): Promise<void> => {
-    const sure = await confirm({ title: `Delete ${b.name}?`, body: <p>From {repo.name}. {b.merged ? 'It is merged into the default branch: nothing is lost.' : b.gone ? 'Its upstream is gone; commits only on this branch would be lost.' : 'Commits only on this branch would be lost.'}</p>, ok: 'Delete', danger: true });
-    if (!sure) return;
-    setBusy(b.name);
+  const remove = async (): Promise<void> => {
+    const only = b.unique === null ? 'commits only on this branch' : b.unique === 0 ? '' : `${commits(b.unique)} only on this branch`;
+    const loses = b.merged ? 'It is merged into the default branch: nothing is lost.' : !b.gone ? 'Commits only on this branch would be lost.' : only ? `It is gone from GitHub; ${only} would be lost.` : 'It is gone from GitHub, and its changes are all in the default branch.';
+    if (!(await confirm({ title: `Delete ${b.name}?`, body: <p>From {repo.name}. {loses}</p>, ok: 'Delete', danger: true }))) return;
+    setBusy(true);
     let r = await attempt(() => call('deleteBranch', { repo: repo.name, branch: b.name, force: false, confirmed: true }));
     if (r && r.unmerged && (await confirm({ title: `${b.name} is not merged`, body: <p>It has commits that are in no other branch. Delete it anyway? They can only be found again through the reflog.</p>, ok: 'Delete anyway', danger: true }))) {
       r = await attempt(() => call('deleteBranch', { repo: repo.name, branch: b.name, force: true, confirmed: true }));
     }
-    setBusy(null);
+    setBusy(false);
     if (r) toast(r.ok ? 'ok' : 'bad', `${repo.name}: ${r.message}`);
     load();
   };
-
-  const rebase = async (b: Branch): Promise<void> => {
-    const onto = repo.defaultBranch ?? 'main';
+  const rebase = async (): Promise<void> => {
     const sure = await confirm({
       title: `Rebase ${b.name} onto ${onto}?`,
       body: (
@@ -75,50 +99,84 @@ function Branches({ repo, at, onChanged }: { repo: Repo; at: string; onChanged: 
     const run = await attempt(() => call('rebase', { repo: repo.name, branch: b.name, options: { model: prefs.model, effort: prefs.effort } }));
     if (run) runStarted.emit(run.id);
   };
-  const github = repo.remote?.host === 'github.com';
+  const openTask = (): void => window.parent.postMessage({ type: 'claudestrator:open-task', taskId: b.task?.id }, '*');
 
-  if (!list) return <div class="branches muted small">Reading branches…</div>;
+  const own = b.name !== repo.defaultBranch && !b.merged;
+  const canPr = own && repo.remote?.host === 'github.com';
+  // A branch whose work ended: what is left is to leave it, or delete it.
+  const over = !b.current && (b.merged || b.gone);
+
   return (
-    <div class="branches">
-      {list.map((b) => (
-        <div class="branch" key={b.name}>
-          <span class="name">{b.name}</span>
-          {b.current && <span class="badge info plain">current</span>}
-          {b.gone && <span class="badge warn plain">gone</span>}
-          {b.merged && !b.current && <span class="badge ok plain">merged</span>}
-          {!b.gone && b.upstream && (b.ahead || b.behind) ? <Sync ahead={b.ahead} behind={b.behind} gone={false} upstream={b.upstream} /> : null}
-          <span class="grow" />
-          {busy === b.name && <span class="spinner" />}
-          <button class="btn ghost sm" onClick={() => copy(b.name)}>
-            Copy name
-          </button>
-          {b.name !== repo.defaultBranch && !b.merged && (
-            <>
-              {github && (
-                <button class="btn sm" onClick={() => setPrFrom(b.name)} title={`A pull request of ${b.name} into ${repo.defaultBranch ?? 'the default branch'}`}>
-                  <Icon name="pull" size={13} />
-                  Pull request…
-                </button>
-              )}
-              <button class="btn sm" disabled={busy !== null} onClick={() => void rebase(b)} title={`Onto origin's ${repo.defaultBranch ?? 'default branch'}, conflicts resolved by Claude Code`}>
-                Rebase…
-              </button>
-            </>
+    <tr class="branch">
+      <td colSpan={2}>
+        <span class="branch-name">
+          <Icon name="branch" size={15} />
+          <span class="mono ellipsis" title={b.name}>
+            {b.name}
+          </span>
+          {b.current && <span class="badge info">Here now</span>}
+          {b.task && (
+            <span class="badge you" title={b.task.title}>
+              Task <span class="ellipsis">{b.task.id}</span>
+            </span>
           )}
-          {!b.current && (
-            <>
-              <button class="btn sm" disabled={busy !== null} onClick={() => void checkout(b)}>
-                Checkout
+          {b.merged && !b.current && <span class="badge ok">Merged</span>}
+          {b.gone && <span class="badge warn">Gone from GitHub</span>}
+        </span>
+      </td>
+      <td class="muted">{b.gone && !b.merged && b.unique !== null ? (b.unique ? `${commits(b.unique)} only here` : 'Nothing only here') : ''}</td>
+      <td>
+        {!b.gone && <Sync ahead={b.ahead} behind={b.behind} gone={false} upstream={b.upstream} />}
+      </td>
+      <td class="actions">
+        <div class="row">
+          {busy && <span class="spinner" />}
+          {b.task && embedded ? (
+            <button class="btn sm" onClick={openTask}>
+              Open the task
+            </button>
+          ) : (
+            canPr &&
+            !over && (
+              <button class="btn sm" onClick={() => setPrOpen(true)} title={`A pull request of ${b.name} into ${onto}`}>
+                Open a pull request
               </button>
-              <button class="btn sm danger" disabled={busy !== null} onClick={() => void remove(b)}>
-                Delete…
-              </button>
-            </>
+            )
           )}
+          {own && !over && (
+            <button class="btn ghost sm" disabled={busy} onClick={() => void rebase()} title={`Onto origin's ${onto}, conflicts resolved by Claude Code`}>
+              Rebase
+            </button>
+          )}
+          {(over || (!own && !b.current)) && (
+            <button class="btn ghost sm" disabled={busy} onClick={() => void checkout()}>
+              Switch to it
+            </button>
+          )}
+          {over && (
+            <button class="btn ghost sm danger" disabled={busy} onClick={() => void remove()}>
+              Delete
+            </button>
+          )}
+          <Menu look="dots" label={<Icon name="dots" />} title={`More for ${b.name}`}>
+            {(close) => {
+              const then = (fn: () => void) => (): void => (close(), fn());
+              return (
+                <>
+                  <MenuItem title="Switch to it" hint={b.current ? 'You are on it.' : 'Checked out here; uncommitted changes that are in the way stop it.'} disabled={b.current || busy} onClick={then(() => void checkout())} />
+                  <MenuItem title="Copy its name" onClick={then(() => copy(b.name))} />
+                  {canPr && <MenuItem title="Open a pull request…" hint={`Into ${onto}; you edit the title and description.`} onClick={then(() => setPrOpen(true))} />}
+                  {own && <MenuItem title="Rebase…" hint={`Onto origin's ${onto}, in a worktree of its own.`} disabled={busy} onClick={then(() => void rebase())} />}
+                  <hr />
+                  <MenuItem title="Delete…" hint={b.current ? 'You are on it.' : 'Only here; GitHub keeps its own.'} disabled={b.current || busy} onClick={then(() => void remove())} />
+                </>
+              );
+            }}
+          </Menu>
         </div>
-      ))}
-      {prFrom && <CreatePrDialog repo={repo} branch={prFrom} onClose={() => setPrFrom(null)} />}
-    </div>
+        {prOpen && <CreatePrDialog repo={repo} branch={b.name} onClose={() => setPrOpen(false)} />}
+      </td>
+    </tr>
   );
 }
 
@@ -181,9 +239,10 @@ function CleanDialog({ items, onClose, onDone }: { items: CleanCandidate[]; onCl
   );
 }
 
-export function Checkouts({ root }: { root: string }) {
+export function Checkouts({ root, runs, onLoading }: { root: string; runs: RunsState; onLoading: (loading: boolean) => void }) {
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [at, setAt] = useState('');
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState<string | null>(null);
@@ -191,13 +250,18 @@ export function Checkouts({ root }: { root: string }) {
   const [clean, setClean] = useState<CleanCandidate[] | null>(null);
 
   const load = useCallback(async () => {
+    onLoading(true);
     const r = await attempt(() => call('checkouts', {}));
-    if (r) {
-      setRepos(r.repos);
-      setAt(r.at);
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
+    onLoading(false);
+    if (!r) return;
+    setRepos(r.repos);
+    setAt(r.at);
+    setFetchedAt(r.fetchedAt);
+  }, [onLoading]);
+  useEffect(() => {
+    void load();
+    return reload.on(() => void load());
+  }, [load]);
   useEffect(() => {
     // Back to the window after a while: what changed meanwhile, read again.
     const back = (): void => {
@@ -214,9 +278,9 @@ export function Checkouts({ root }: { root: string }) {
     if (out) report(label, out);
     await load();
   };
-  const update = async (r: Repo): Promise<void> => {
+  const one = async (r: Repo, fn: () => Promise<RepoOutcome>): Promise<void> => {
     setBusy((b) => new Set(b).add(r.name));
-    const out = await attempt(() => call('updateRepo', { repo: r.name }));
+    const out = await attempt(fn);
     setBusy((b) => {
       const n = new Set(b);
       n.delete(r.name);
@@ -224,6 +288,13 @@ export function Checkouts({ root }: { root: string }) {
     });
     if (out) toast(out.ok ? 'ok' : 'bad', `${r.name}: ${out.message}`);
     await load();
+  };
+  const update = (r: Repo): Promise<void> => one(r, () => call('updateRepo', { repo: r.name }));
+  const push = async (r: Repo): Promise<void> => {
+    const what = r.upstream && !r.gone ? `${commits(r.ahead)} of ${r.branch}` : `${r.branch}, a branch GitHub does not have yet`;
+    if (!(await confirm({ title: `Push ${r.branch} to origin?`, body: <p>From {r.name}: {what}. It is never forced.</p>, ok: 'Push' }))) return;
+    await one(r, () => call('pushRepo', { repo: r.name, confirmed: true }));
+    newsChanged();
   };
   const startClean = async (): Promise<void> => {
     setBulk('Looking for merged branches');
@@ -236,51 +307,45 @@ export function Checkouts({ root }: { root: string }) {
     const q = filter.trim().toLowerCase();
     return (repos ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || (r.branch ?? '').toLowerCase().includes(q));
   }, [repos, filter]);
-  const dirty = (repos ?? []).filter((r) => changesText(r) !== 'clean').length;
+  const dirty = (repos ?? []).filter(isDirty).length;
 
   return (
-    <div class="card">
-      <div class="head">
-        <h1>Checkouts</h1>
-        <span class="path">{root}</span>
-        <AccountChip />
-        <span class="grow" />
+    <div class="page">
+      <div class="toolbar">
+        <label class="search">
+          <Icon name="search" />
+          <input placeholder="Find a repository" aria-label="Find a repository or branch" value={filter} onInput={(e) => setFilter(e.currentTarget.value)} data-search title="By its name, or the branch it is on ( / )" />
+        </label>
         {bulk ? (
-          <span class="row muted small">
+          <span class="row muted">
             <span class="spinner" />
             {bulk}…
           </span>
         ) : (
-          at && <span class="updated">Updated {clock(at)}</span>
+          <span class="faint">{repos ? (fetchedAt ? `Fetched ${ago(fetchedAt)}` : 'Not fetched yet') : ''}</span>
         )}
-        <button class="btn" disabled={bulk !== null} onClick={() => void many('Fetched', () => call('fetchAll', {}))}>
+        <span class="grow" />
+        <button class="btn ghost" disabled={bulk !== null} onClick={() => void many('Fetched', () => call('fetchAll', {}))}>
+          <Icon name="refresh" />
           Fetch all
         </button>
-        <button class="btn" disabled={bulk !== null} onClick={() => void many('Updated default branches', () => call('updateMain', {}))} title="Fast-forwards each repository's default branch to origin's">
-          Update main
-        </button>
-        <button class="btn" disabled={bulk !== null} onClick={() => void startClean()}>
+        <button class="btn ghost" disabled={bulk !== null} onClick={() => void startClean()}>
+          <Icon name="clean" />
           Clean merged branches
         </button>
-        <button class="btn" disabled={bulk !== null} onClick={() => void load()}>
-          <Icon name="refresh" />
-          Refresh
+        <button class="btn" disabled={bulk !== null} onClick={() => void many('Updated default branches', () => call('updateMain', {}))} title="Fast-forwards each repository's default branch to origin's">
+          <Icon name="download" />
+          Update every main
         </button>
       </div>
-      <div class="filters">
-        <input class="input search" placeholder="Filter repositories and branches" value={filter} onInput={(e) => setFilter(e.currentTarget.value)} data-search />
-        <span class="muted small">
-          {repos ? `${repos.length} repositories${dirty ? ` · ${dirty} with changes` : ''}` : ''}
-        </span>
-      </div>
-      <table class="table">
+      <table class="table checkouts">
         <thead>
           <tr>
-            <th>Repository</th>
+            <th class="indent">Repository</th>
             <th>Branch</th>
-            <th>Sync</th>
             <th>Changes</th>
-            <th />
+            <th>Sync</th>
+            <th aria-label="Actions" />
           </tr>
         </thead>
         <tbody>
@@ -300,10 +365,28 @@ export function Checkouts({ root }: { root: string }) {
             </tr>
           )}
           {shown.map((r) => (
-            <RepoRows key={r.name} r={r} at={at} open={open === r.name} busy={busy.has(r.name)} onFold={() => setOpen(open === r.name ? null : r.name)} onUpdate={() => void update(r)} onChanged={() => void load()} />
+            <RepoRows key={r.name} r={r} at={at} open={open === r.name} busy={busy.has(r.name)} onFold={() => setOpen(open === r.name ? null : r.name)} onUpdate={() => void update(r)} onPush={() => void push(r)} onChanged={() => void load()} />
           ))}
         </tbody>
       </table>
+      {repos && (
+        <p class="foot">
+          {root} · {repos.length} repositor{repos.length === 1 ? 'y' : 'ies'}
+          {dirty ? `, ${dirty} with changes` : ''}
+        </p>
+      )}
+      <div class="cards">
+        <Runs {...runs} />
+        <article class="run note">
+          <div class="run-row">
+            <Icon name="shield" size={20} />
+            <div class="grow">
+              <b>A rebase works in a copy of its own</b>
+              <span>Your files stay as they are until it is done, and nothing is pushed until you say so.</span>
+            </div>
+          </div>
+        </article>
+      </div>
       {clean && (
         <CleanDialog
           items={clean}
@@ -318,67 +401,83 @@ export function Checkouts({ root }: { root: string }) {
   );
 }
 
-function RepoRows({ r, at, open, busy, onFold, onUpdate, onChanged }: { r: Repo; at: string; open: boolean; busy: boolean; onFold: () => void; onUpdate: () => void; onChanged: () => void }) {
-  const changes = changesText(r);
+function RepoRows({ r, at, open, busy, onFold, onUpdate, onPush, onChanged }: { r: Repo; at: string; open: boolean; busy: boolean; onFold: () => void; onUpdate: () => void; onPush: () => void; onChanged: () => void }) {
+  const dirty = isDirty(r);
   const [committing, setCommitting] = useState(false);
   const openIn = (app: 'finder' | 'terminal' | 'editor'): void => void attempt(() => call('open', { repo: r.name, app }));
+  const tracked = Boolean(r.upstream) && !r.gone;
+  const canPush = !r.error && r.branch !== null && r.remote !== null && !r.behind && (tracked ? r.ahead > 0 : r.branch !== r.defaultBranch && !r.gone);
+  const canPull = !r.error && tracked && r.behind > 0 && !r.ahead;
   return (
     <>
       <tr class={`data ${open ? 'open' : ''}`}>
         <td>
           <button class="fold" aria-expanded={open} onClick={onFold}>
-            <Icon name="chevron" size={14} />
+            <Icon name="chevron" size={16} />
             {r.name}
           </button>
         </td>
-        <td class="branch-col">
-          <span class="mono ellipsis" style={{ display: 'block' }} title={r.branch ?? `detached at ${r.head}`}>
-            {r.error ? <span class="badge bad plain">{r.error}</span> : (r.branch ?? `(${r.head})`)}
-          </span>
-        </td>
-        <td>
-          <Sync ahead={r.ahead} behind={r.behind} gone={r.gone} upstream={r.upstream} />
-        </td>
-        <td class={changes === 'clean' ? 'faint' : r.changes.conflicted ? '' : 'muted'}>{r.changes.conflicted ? <span class="badge bad plain">{changes}</span> : changes}</td>
+        <td class="branch-col">{r.error ? <span class="badge bad">{r.error}</span> : <span class="mono ellipsis" title={r.branch ?? `detached at ${r.head}`}>{r.branch ?? `(${r.head})`}</span>}</td>
+        <td class="muted">{r.changes.conflicted ? <span class="badge bad">{changesText(r)}</span> : r.error ? '' : changesText(r)}</td>
+        <td>{!r.error && <Sync ahead={r.ahead} behind={r.behind} gone={r.gone} upstream={r.upstream} />}</td>
         <td class="actions">
           <div class="row">
-            {changes !== 'clean' && !r.error && (
-              <button class="btn sm" onClick={() => setCommitting(true)} title="Pick the files, write the message (with AI if you like), commit">
-                Commit…
+            {busy && <span class="spinner" />}
+            {dirty && !r.error && (
+              <button class="btn sm primary" onClick={() => setCommitting(true)} title="Pick the files, write the message (with AI if you like), commit">
+                Commit
               </button>
             )}
-            <button class="btn sm" disabled={busy || !r.upstream || r.gone} onClick={onUpdate} title={r.gone ? 'Its upstream is gone' : !r.upstream ? 'No upstream' : `Fast-forward ${r.branch ?? ''} to ${r.upstream}`}>
-              {busy && <span class="spinner" />}Update
-            </button>
-            <button class="btn ghost sm" onClick={() => openIn('finder')}>
-              Finder
-            </button>
-            <button class="btn ghost sm" onClick={() => openIn('terminal')}>
-              Terminal
-            </button>
-            <button class="btn ghost sm icon" onClick={() => openIn('editor')} title="Open in the editor" aria-label="Open in the editor">
-              <Icon name="code" />
-            </button>
+            {canPush && (
+              <button class="btn sm" disabled={busy} onClick={onPush}>
+                Push
+              </button>
+            )}
+            {canPull && (
+              <button class="btn sm" disabled={busy} onClick={onUpdate} title={`Fast-forward ${r.branch ?? ''} to ${r.upstream ?? ''}`}>
+                Pull {commits(r.behind)}
+              </button>
+            )}
+            {tracked && r.ahead > 0 && r.behind > 0 && (
+              <span class="state warn" title="Both here and origin have commits of their own: rebase or merge it before a push">
+                Diverged
+              </span>
+            )}
+            {!r.error && !dirty && tracked && !r.ahead && !r.behind && (
+              <span class="state">
+                <Icon name="check" size={15} />
+                Up to date
+              </span>
+            )}
+            <Menu look="dots" label={<Icon name="dots" />} title={`More for ${r.name}`}>
+              {(close) => {
+                const then = (fn: () => void) => (): void => (close(), fn());
+                return (
+                  <>
+                    <MenuItem title="Open in the editor" onClick={then(() => openIn('editor'))} />
+                    <MenuItem title="Show in Finder" onClick={then(() => openIn('finder'))} />
+                    <MenuItem title="Open a terminal" onClick={then(() => openIn('terminal'))} />
+                    <hr />
+                    <MenuItem title="Update" hint={r.gone ? 'Its upstream is gone.' : !r.upstream ? 'No upstream.' : `Fetch, and fast-forward ${r.branch ?? ''} to ${r.upstream}.`} disabled={busy || !tracked} onClick={then(onUpdate)} />
+                    {r.branch && <MenuItem title="Copy the branch's name" onClick={then(() => copy(r.branch!))} />}
+                  </>
+                );
+              }}
+            </Menu>
           </div>
+          {committing && (
+            <CommitDialog
+              repo={r}
+              onClose={() => setCommitting(false)}
+              onDone={() => {
+                setCommitting(false);
+                onChanged();
+              }}
+            />
+          )}
         </td>
       </tr>
-      {open && (
-        <tr class="sub">
-          <td colSpan={5}>
-            <Branches repo={r} at={at} onChanged={onChanged} />
-          </td>
-        </tr>
-      )}
-      {committing && (
-        <CommitDialog
-          repo={r}
-          onClose={() => setCommitting(false)}
-          onDone={() => {
-            setCommitting(false);
-            onChanged();
-          }}
-        />
-      )}
+      {open && <Branches repo={r} at={at} onChanged={onChanged} />}
     </>
   );
 }

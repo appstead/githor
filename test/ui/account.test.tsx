@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
 
 import type { GhAccount, GhAccounts } from '../../src/shared/api';
-import { accountChanged, AccountChip } from '../../src/ui/account';
+import { accountChanged, AccountChip, useAccount } from '../../src/ui/account';
 import { toasts, type Toast } from '../../src/ui/components';
 import { fakeServer, type Fake } from './server';
 import { holdTimers } from './timers';
@@ -30,36 +30,39 @@ afterEach(async () => {
   off.forEach((f) => f());
 });
 
+function Chip() {
+  return <AccountChip account={useAccount()} />;
+}
 const account = (login: string, over: Partial<GhAccount> = {}): GhAccount => ({ host: 'github.com', login, active: false, ok: true, ...over });
-const chip = (): HTMLElement => screen.getByRole('button', { name: /GitHub/ });
+const chip = (): HTMLElement => screen.getAllByRole('button')[0]!;
 
 async function shown(state: { now: GhAccounts }): Promise<Fake> {
   const server = fakeServer({
     accounts: () => state.now,
     switchAccount: (p) => ({ accounts: state.now.accounts.map((a) => ({ ...a, active: a.login === p.login })) }),
   });
-  render(<AccountChip />);
+  render(<Chip />);
   await waitFor(() => assert.equal(server.of('accounts').length, 1));
   await waitFor(() => assert.doesNotMatch(chip().textContent ?? '', /GitHub…/));
   return server;
 }
 
-test("account: the active github.com account is shown first, green while its token works; another host's only when none is", async () => {
+test("account: the active github.com account is shown first, with a red dot once its token fails; another host's only when none is", async () => {
   await shown({ now: { accounts: [account('ghe-me', { host: 'ghe.example', active: true }), account('me', { active: true }), account('work')] } });
-  assert.equal(chip().textContent, 'GitHubme');
-  assert.ok(chip().querySelector('.dot.ok'));
+  assert.equal(chip().textContent, 'me');
+  assert.equal(chip().querySelector('.dot'), null);
   assert.equal(chip().title, 'gh acts as me on github.com');
   await unmountAll();
 
   await shown({ now: { accounts: [account('ghe-me', { host: 'ghe.example', active: true, ok: false })] } });
-  assert.equal(chip().textContent, 'GitHubghe-me');
+  assert.equal(chip().textContent, 'ghe-me');
   assert.ok(chip().querySelector('.dot.bad'));
   assert.match(chip().title, /its token no longer works/);
 });
 
 test('account: signed in nowhere, or gh failing, it says so', async () => {
   await shown({ now: { accounts: [] } });
-  assert.equal(chip().textContent, 'GitHubnot signed in');
+  assert.equal(chip().textContent, 'Not signed in');
   fireEvent.click(chip());
   assert.ok(screen.getByText('No account: run gh auth login in a terminal.'));
   await unmountAll();
@@ -71,15 +74,15 @@ test('account: signed in nowhere, or gh failing, it says so', async () => {
 test('account: a switch on the page asks gh to switch, and every chip shows the new account', async () => {
   const state = { now: { accounts: [account('me', { active: true }), account('work', { ok: false })] } };
   const server = await shown(state);
-  render(<AccountChip />);
+  render(<Chip />);
 
-  fireEvent.click(screen.getAllByRole('button', { name: /GitHub/ })[0]!);
+  fireEvent.click(chip());
   const other = screen.getByRole('menuitem', { name: /work/ });
   assert.match(other.textContent ?? '', /its token no longer works/);
   fireEvent.click(other);
 
   await waitFor(() => assert.deepEqual(server.of('switchAccount'), [{ host: 'github.com', login: 'work' }]));
-  await waitFor(() => assert.deepEqual(screen.getAllByRole('button', { name: /GitHub/ }).map((b) => b.textContent), ['GitHubwork', 'GitHubwork']));
+  await waitFor(() => assert.deepEqual([...document.querySelectorAll('.menu-wrap > button')].map((b) => b.textContent), ['work', 'work']));
   assert.ok(changed.length > 0 && changed.every((l) => l === 'work'), 'what gh searches as changed, told by each chip');
 });
 
@@ -93,7 +96,7 @@ test('account: a switch in a terminal is noticed at the next read, said once, an
   state.now = { accounts: [account('me'), account('work', { active: true })] };
   timers.fire(10_000);
 
-  await waitFor(() => assert.equal(chip().textContent, 'GitHubwork'));
+  await waitFor(() => assert.equal(chip().textContent, 'work'));
   assert.deepEqual(toasted.map((t) => [t.kind, t.text]), [['info', 'GitHub: now work']]);
   assert.deepEqual(changed, ['work']);
 });

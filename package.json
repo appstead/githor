@@ -1,6 +1,6 @@
 {
   "name": "githor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Git across many repositories, with AI agents: checkouts and pull requests, on its own or as a Claudestrator plugin",
   "license": "AGPL-3.0-or-later",
   "type": "module",
@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@fontsource-variable/onest": "^5.3.2",
     "@happy-dom/global-registrator": "^21.0.4",
     "@testing-library/preact": "^3.2.6",
     "@types/node": "^22.20.8",

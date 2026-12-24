@@ -25,8 +25,9 @@ test('ago: a time is said in the largest unit it fills, and a date past a month'
   assert.equal(at(3599), '59 min ago');
   assert.equal(at(3600), '1 h ago');
   assert.equal(at(86_399), '23 h ago');
-  assert.equal(at(86_400), '1 d ago');
-  assert.equal(at(86_400 * 29), '29 d ago');
+  assert.equal(at(86_400), 'yesterday');
+  assert.equal(at(86_400 * 2), '2 days ago');
+  assert.equal(at(86_400 * 29), '29 days ago');
   assert.equal(at(86_400 * 30), new Date(now - 86_400 * 30 * 1000).toLocaleDateString());
   assert.equal(ago(new Date(now + 60_000).toISOString(), now), 'just now', 'a clock a little ahead is not "in the future"');
 });

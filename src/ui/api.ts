@@ -15,6 +15,10 @@ if (given !== null) {
 
 export const embedded = params.get('embed') === '1';
 export const startPage = params.get('page') === 'checkouts' ? 'checkouts' : 'pulls';
+/** Claudestrator draws the header over the page: its tabs, and what the page names (`host.ts`). */
+export const hostHeader = embedded && params.get('bar') === '1';
+/** What the page is opened at: a pull request (`owner/repo#7`) or an agent's run (`run:<id>`). */
+export const startItem = params.get('item') ?? '';
 
 export class ApiFailure extends Error {
   constructor(

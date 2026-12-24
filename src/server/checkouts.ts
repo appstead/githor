@@ -47,7 +47,7 @@ export function parseBranches(text: string, merged: ReadonlySet<string>): Branch
     .map((line) => {
       const [name = '', upstream = '', track = '', head = '', date = '0'] = line.split('\t');
       const n = (re: RegExp): number => Number(re.exec(track)?.[1] ?? 0);
-      return { name, current: head === '*', upstream: upstream || null, gone: track === 'gone', ahead: n(/ahead (\d+)/), behind: n(/behind (\d+)/), merged: merged.has(name), committedAt: Number(date) || 0 };
+      return { name, current: head === '*', upstream: upstream || null, gone: track === 'gone', ahead: n(/ahead (\d+)/), behind: n(/behind (\d+)/), merged: merged.has(name), unique: null, committedAt: Number(date) || 0 };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -59,6 +59,9 @@ export function parseRemote(url: string): Remote | null {
   const host = m[1]!.replace(/^(github\.com)-.*$/, '$1');
   return { host, owner: m[2]!, name: m[3]! };
 }
+
+/** A push of a branch where it goes already, or to origin under its own name when it goes nowhere yet. */
+export const pushArgs = (branch: string, { upstream, gone }: Pick<Repo, 'upstream' | 'gone'>): string[] => (upstream && !gone ? ['push', '--quiet'] : ['push', '--quiet', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
 
 export interface CheckoutsDeps {
   root: string;
@@ -155,7 +158,26 @@ export class Checkouts {
     ]);
     if (refs.code !== 0) throw new ApiError('git_failed', `${repo}: ${why(refs)}`);
     const mergedSet = new Set(merged && merged.code === 0 ? merged.stdout.split('\n').filter((b) => b && b !== base) : []);
-    return parseBranches(refs.stdout, mergedSet);
+    // Only a gone branch may hold work that is nowhere else: the page says how much before you delete it.
+    return Promise.all(parseBranches(refs.stdout, mergedSet).map(async (b) => (b.gone && !b.merged && base ? { ...b, unique: await this.#reads(() => this.#unique(repo, base, b.name)) } : b)));
+  }
+
+  /** When the repository fetched longest ago was fetched (git writes FETCH_HEAD then); null: none ever was. */
+  async fetchedAt(): Promise<string | null> {
+    const times = await Promise.all([...this.#last.values()].map((r) => fs.promises.stat(path.join(this.#root, r.name, '.git', 'FETCH_HEAD')).then((s) => s.mtimeMs, () => null)));
+    const known = times.filter((t): t is number => t !== null);
+    return known.length ? new Date(Math.min(...known)).toISOString() : null;
+  }
+
+  /** The current branch to origin as it is: never forced, so a push that would drop commits is refused by git. */
+  async pushRepo(repo: string, confirmed: boolean): Promise<RepoOutcome> {
+    if (!confirmed) throw new ApiError('needs_confirmation', 'pushing needs your confirmation');
+    return this.#writes.run(repo, async () => {
+      const r = await this.#known(repo, true);
+      if (!r.branch) return { repo, ok: false, message: 'HEAD is detached: there is no branch to push' };
+      const res = await this.#git(repo, pushArgs(r.branch, r), NETWORK_MS);
+      return { repo, ok: res.code === 0, message: res.code === 0 ? `pushed ${r.branch}` : `the push was refused: ${why(res)}` };
+    });
   }
 
   async #hasRef(repo: string, ref: string): Promise<boolean> {

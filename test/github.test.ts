@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { RunOptions, RunResult, Runner } from '../src/server/exec.js';
-import { GitHub, LOGS_KEEP } from '../src/server/github.js';
+import { GitHub, LOGS_KEEP, parseSearch } from '../src/server/github.js';
 
 const ok = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: '', timedOut: false });
 const failed = (stderr: string, code = 1): RunResult => ({ code, stdout: '', stderr, timedOut: false });
@@ -215,4 +215,23 @@ test('create: a draft or not, the description on stdin, and the link gh prints l
   assert.equal(calls[0]?.input, 'B');
   await assert.rejects(fakeGh([['pr create', () => ok('done\n')]]).github.create({ ...made, draft: false }), { code: 'gh_failed', message: 'gh pr create gave no link' });
   await assert.rejects(fakeGh([['pr create', () => failed('a pull request already exists')]]).github.create({ ...made, draft: false }), { code: 'gh_failed', message: 'a pull request already exists' });
+});
+
+test('pulls: how many checks failed of those not skipped, a branch behind its base, and whether your own review is asked', async () => {
+  const one = search('x');
+  const rollup = {
+    state: 'FAILURE',
+    contexts: {
+      checkRunCount: 9,
+      checkRunCountsByState: [{ state: 'FAILURE', count: 1 }, { state: 'TIMED_OUT', count: 1 }, { state: 'SKIPPED', count: 2 }, { state: 'SUCCESS', count: 5 }],
+      statusContextCount: 2,
+      statusContextCountsByState: [{ state: 'ERROR', count: 1 }, { state: 'SUCCESS', count: 1 }],
+    },
+  };
+  const node = { ...one.data.items.nodes[0]!, mergeStateStatus: 'BEHIND', commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] }, reviewRequests: { nodes: [{ requestedReviewer: {} }, { requestedReviewer: { login: 'me' } }] } };
+  const parsed = parseSearch({ data: { ...one.data, items: { issueCount: 2, nodes: [node, one.data.items.nodes[0]] } } }, () => null);
+  assert.deepEqual(parsed.items.map((p) => [p.checks, p.failedChecks, p.totalChecks, p.behind, p.asked]), [
+    ['failing', 3, 9, true, true],
+    ['none', 0, 0, false, false],
+  ]);
 });
