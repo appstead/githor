@@ -15,6 +15,7 @@ import { Claudestrator, findClaudestrator } from './server/claudestrator.js';
 import { processRunner, processSpawner } from './server/exec.js';
 import { GitHub } from './server/github.js';
 import { serve } from './server/http.js';
+import { NewsReader } from './server/news.js';
 import { Opener } from './server/opener.js';
 import { PrefsStore } from './server/prefs.js';
 import { Writer } from './server/writer.js';
@@ -83,15 +84,23 @@ async function main(): Promise<number> {
     const [git, gh, claude] = await Promise.all([runner.run('git', ['--version'], { cwd: args.root }), github.status(), runner.run(process.env['GITHOR_CLAUDE'] || 'claude', ['--version'], { cwd: args.root })]);
     return { git: git.code === 0, gh, claude: claude.code === 0, claudestrator: cli };
   };
-  const toolsNow = (): Promise<Tools> => {
-    if (!tools || Date.now() - tools.at > 60_000) tools = { at: Date.now(), value: readTools() };
+  const toolsNow = (refresh: boolean): Promise<Tools> => {
+    if (refresh || !tools || Date.now() - tools.at > 60_000) tools = { at: Date.now(), value: readTools() };
     return tools.value;
   };
 
+  const news = new NewsReader({
+    runs: () => agents.list(),
+    asked: async () => {
+      await checkouts.ensureRead();
+      return github.pulls({ tab: 'review', owners: checkouts.githubOwners(), refresh: false, localOf: (owner, name) => checkouts.localOf(owner, name) });
+    },
+  });
   const token = randomBytes(24).toString('base64url');
   const server = await serve({
-    handlers: handlers({ root: args.root, version: pkg.version ?? '0.0.0', checkouts, github, agents, authoring, opener, tools: toolsNow, prefs: new PrefsStore() }),
+    handlers: handlers({ root: args.root, version: pkg.version ?? '0.0.0', checkouts, github, agents, authoring, opener, tools: toolsNow, prefs: new PrefsStore(), news }),
     uiDir: path.join(here, '..', 'ui'),
+    news: () => news.read(),
     token,
     port: args.port,
     log,

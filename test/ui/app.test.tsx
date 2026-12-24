@@ -18,12 +18,12 @@ const server = fakeServer({
   pulls: () => ({ counts, total: 1, items: [pr()], owners: ['acme'], at: new Date().toISOString() }),
   scenarios: () => [],
   runs: () => [],
-  checkouts: () => ({ repos: [repo()], at: new Date().toISOString() }),
+  checkouts: () => ({ repos: [repo()], at: new Date().toISOString(), fetchedAt: null }),
 });
 const posted: unknown[] = [];
 window.parent.postMessage = ((message: unknown) => void posted.push(message)) as typeof window.postMessage;
 await import('../../src/ui/main');
-await screen.findByText(/^Showing/);
+await screen.findByText('Add things');
 
 test('app: what githor found on this machine is shown, each with why it matters', () => {
   const pill = document.querySelector('.status-pill') as HTMLElement;
@@ -39,23 +39,44 @@ test('app: what githor found on this machine is shown, each with why it matters'
 test('app: the tab picked is the title, and is kept for a reload', async () => {
   fireEvent.click(screen.getByRole('tab', { name: 'Checkouts' }));
 
-  await screen.findByText('1 repositories');
+  await screen.findByText('/work · 1 repository');
   assert.equal(document.title, 'Checkouts · githor');
   assert.equal(sessionStorage.getItem('githor-page'), 'checkouts');
   fireEvent.click(screen.getByRole('tab', { name: 'Pull requests' }));
-  await screen.findByText(/^Showing/);
+  await screen.findByText('Add things');
   assert.equal(sessionStorage.getItem('githor-page'), 'pulls');
 });
 
 test('app: / goes to the search, unless you are typing in a field', () => {
   const search = document.querySelector<HTMLInputElement>('[data-search]')!;
-  const author = screen.getByPlaceholderText('Author');
+  fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+  const author = screen.getByLabelText('Author');
 
   author.focus();
   fireEvent.keyDown(author, { key: '/' });
   assert.equal(document.activeElement === author, true);
   fireEvent.keyDown(document.body, { key: '/' });
   assert.equal(document.activeElement === search, true);
+});
+
+test('app: r reads the page again past the cache, as the button does; not while you type, nor with a shortcut or over a dialog', async () => {
+  const before = server.of('pulls').length;
+  fireEvent.keyDown(document.querySelector('[data-search]')!, { key: 'r' });
+  fireEvent.keyDown(document.body, { key: 'r', metaKey: true });
+  assert.equal(server.of('pulls').length, before);
+  fireEvent.keyDown(document.body, { key: 'r' });
+  await waitFor(() => assert.deepEqual(server.of('pulls').at(-1), { tab: 'mine', refresh: true }));
+  const refresh = screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement;
+  await waitFor(() => assert.equal(refresh.disabled, false));
+  fireEvent.click(refresh);
+  await waitFor(() => assert.equal(server.of('pulls').length, before + 2));
+
+  const asked = confirm({ title: 'Push?', body: 'x', ok: 'Push' });
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.keyDown(document.body, { key: 'r' });
+  assert.equal(server.of('pulls').length, before + 2);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await asked;
 });
 
 test('app: a question is a dialog; its button says yes, Cancel or Escape say no', async () => {

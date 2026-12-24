@@ -7,6 +7,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
 
 import { repo, run, tools } from './fixtures';
 import { fakeServer } from './server';
+import { absent } from './view';
 
 // Inside Claudestrator: its frame passes the token in the query, with embed=1 and the page to show.
 history.replaceState(null, '', '/?token=fr4me&embed=1&page=checkouts');
@@ -17,13 +18,13 @@ window.parent.postMessage = ((message: unknown) => void posted.push(message)) as
 const server = fakeServer({
   overview: () => ({ root: '/work', version: '0.1.0', tools: tools({ claudestrator: { command: 'claudestrator', workspace: null } }), prefs: { model: 'opus', effort: 'high', scenario: 'ccpr', writer: { model: 'haiku', effort: 'low' } } }),
   accounts: () => ({ accounts: [] }),
-  checkouts: () => ({ repos: [repo()], at: new Date().toISOString() }),
+  checkouts: () => ({ repos: [repo()], at: new Date().toISOString(), fetchedAt: null }),
   runs: () => [run({ id: 'task', engine: 'claudestrator', taskId: 't-42', state: 'running' })],
 });
 const { embedded, openLink } = await import('../../src/ui/api');
 const { usePrefs } = await import('../../src/ui/prefs');
 await import('../../src/ui/main');
-await screen.findByText('1 repositories');
+await screen.findByText('/work · 1 repository');
 
 test('embedded: the token from the query is sent, then taken out of the address; the rest of the query stays', () => {
   assert.equal(server.calls[0]?.token, 'fr4me');
@@ -36,6 +37,14 @@ test("embedded: the page Claudestrator asks for is shown, whatever was kept, and
   assert.equal(document.title, 'Checkouts · githor');
   assert.equal(sessionStorage.getItem('githor-page'), 'pulls');
   assert.equal(document.documentElement.classList.contains('embed'), true);
+});
+
+test('embedded: in a Claudestrator that draws no header for it, the account and the refresh are in a row of the page; no brand, no tabs', () => {
+  assert.ok(screen.getByRole('button', { name: 'Refresh' }));
+  assert.ok(document.querySelector('.topbar .account'));
+  absent(document.querySelector('.topbar .brand'));
+  absent(screen.queryByRole('tab'));
+  assert.equal(posted.some((m) => /claudestrator:(bar|setup)/.test((m as { type: string }).type)), false, 'and it is told of none');
 });
 
 test('embedded: the page says it is ready for its theme, and takes the theme only from its host', () => {
@@ -58,8 +67,7 @@ test('embedded: links and Claudestrator tasks open through the host, which can o
   openLink('https://github.com/acme/api/pull/7');
   assert.deepEqual(posted.at(-1), { type: 'claudestrator:open-url', url: 'https://github.com/acme/api/pull/7' });
 
-  fireEvent.click(await screen.findByText('Agents'));
-  fireEvent.click(screen.getByRole('button', { name: 'Open task' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open the task' }));
   await waitFor(() => assert.deepEqual(posted.at(-1), { type: 'claudestrator:open-task', taskId: 't-42' }));
 });
 

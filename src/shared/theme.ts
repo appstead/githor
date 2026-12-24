@@ -11,13 +11,21 @@ const SAME: Readonly<Record<string, string>> = {
   '--gh-bg': 'bg-app',
   '--gh-surface': 'bg-surface',
   '--gh-surface-2': 'bg-raised',
-  '--gh-surface-3': 'bg-hover',
   '--gh-row-hover': 'bg-hover',
   '--gh-row-open': 'bg-selected',
   '--gh-border': 'border-default',
   '--gh-border-strong': 'border-strong',
   '--gh-text': 'text-primary',
   '--gh-text-2': 'text-secondary',
+  '--gh-text-3': 'text-tertiary',
+  '--gh-link': 'text-link',
+  '--gh-btn': 'button-secondary-bg',
+  '--gh-btn-text': 'button-secondary-fg',
+  '--gh-btn-hover': 'button-secondary-hover',
+  '--gh-menu': 'menu-bg',
+  '--gh-you': 'you',
+  '--gh-on-you': 'you-on',
+  '--gh-run': 'hue-run',
   '--gh-accent': 'accent-default',
   '--gh-focus': 'border-focus',
   '--gh-on-accent': 'text-on-accent',
@@ -28,7 +36,8 @@ const SAME: Readonly<Record<string, string>> = {
 
 /** A tint of a colour over the background: the -bg of a status. */
 const TINTS: Readonly<Record<string, string>> = {
-  '--gh-accent-bg': 'accent-default',
+  '--gh-you-bg': 'you',
+  '--gh-run-bg': 'hue-run',
   '--gh-ok-bg': 'hue-ok',
   '--gh-warn-bg': 'hue-warn',
   '--gh-danger-bg': 'hue-err',
@@ -55,9 +64,16 @@ export function themeOf(data: unknown): Theme | null {
   const bg = colour('bg-app');
   for (const [gh, cs] of Object.entries(TINTS)) {
     const v = colour(cs);
-    if (v && bg) vars[gh] = `color-mix(in srgb, ${v} 18%, ${bg})`;
+    if (v && bg) vars[gh] = `color-mix(in srgb, ${v} 13%, ${bg})`;
   }
+  // A Claudestrator from before these tokens: made of the ones it has.
   const secondary = colour('text-secondary');
-  if (secondary && bg) vars['--gh-text-3'] = `color-mix(in srgb, ${secondary} 70%, ${bg})`;
+  if (secondary && bg) vars['--gh-text-3'] ??= `color-mix(in srgb, ${secondary} 80%, ${bg})`;
+  if (vars['--gh-warn']) vars['--gh-you'] ??= vars['--gh-warn'];
+  if (bg) vars['--gh-on-you'] ??= bg;
+  if (vars['--gh-you'] && bg) vars['--gh-you-bg'] ??= `color-mix(in srgb, ${vars['--gh-you']} 13%, ${bg})`;
+  // High contrast tells a card by its edge, not by its ground.
+  const edge = colour('border-strong');
+  if (kind === 'high-contrast' && edge) vars['--gh-card-edge'] = edge;
   return { scheme: kind === 'light' ? 'light' : 'dark', vars };
 }

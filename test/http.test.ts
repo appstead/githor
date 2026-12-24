@@ -29,7 +29,7 @@ test('http: the token, the Host header and the method decide; failures come back
       throw new ApiError('no_repo', 'x is not a repository');
     },
   } as unknown as Handlers;
-  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: () => undefined });
+  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: () => undefined, news: async () => null });
   try {
     const t = { 'x-githor-token': 'secret-token' };
     assert.equal((await request({ port: s.port, path: '/api/overview' })).status, 403, 'no token');
@@ -51,7 +51,7 @@ test('http: a request any page or process can send (`//`, a token of other bytes
   const ui = tmp('githor-ui-');
   write(ui, 'index.html', '<!doctype html>');
   const handlers = { overview: async () => ({ root: '/r', version: '1', tools: { git: true, gh: { ok: true, user: 'u' }, claude: true, claudestrator: null } }) } as unknown as Handlers;
-  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: () => undefined });
+  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: () => undefined, news: async () => null });
   try {
     assert.equal((await request({ port: s.port, path: '//', method: 'GET' })).status, 400);
     assert.equal((await request({ port: s.port, path: '/api/overview', headers: { 'x-githor-token': 'secret-tokeñ' } })).status, 403, 'as many characters, more bytes');
@@ -72,7 +72,7 @@ test('http: a body too large, not JSON, or a failure of its own is answered with
     },
     checkouts: async () => ({ n: 1n }),
   } as unknown as Handlers;
-  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: (l) => logged.push(l) });
+  const s = await serve({ handlers, uiDir: ui, token: 'secret-token', port: 0, log: (l) => logged.push(l), news: async () => null });
   try {
     const t = { 'x-githor-token': 'secret-token' };
     const api = async (path: string, body = '{}') => request({ port: s.port, path, headers: t, body });
@@ -93,6 +93,24 @@ test('http: a body too large, not JSON, or a failure of its own is answered with
     assert.equal((await request({ port: s.port, path: '/App.JS', method: 'GET' })).status, 404, 'a name of other characters');
     assert.equal((await request({ port: s.port, path: '/notes.txt', method: 'GET' })).status, 404, 'a type it does not serve');
     assert.equal((await api('/api/overview')).status, 200, 'still serving');
+  } finally {
+    await s.close();
+  }
+});
+
+test("http: Claudestrator asks for the news with the token in a header of its own; without it, nothing is told", async () => {
+  const ui = tmp('githor-ui-');
+  write(ui, 'index.html', '<!doctype html>');
+  write(ui, 'onest-latin.woff2', 'font');
+  const news = { title: '1 pull request to review', count: 1, tone: 'plain' as const, items: [] };
+  const s = await serve({ handlers: {} as Handlers, uiDir: ui, token: 'secret-token', port: 0, log: () => undefined, news: async () => news });
+  try {
+    const ask = (headers: Record<string, string>) => request({ port: s.port, path: '/claudestrator/news', method: 'GET', headers });
+    assert.equal((await ask({})).status, 403);
+    assert.equal((await ask({ 'x-claudestrator-token': 'secret-tokem' })).status, 403);
+    const told = await ask({ 'x-claudestrator-token': 'secret-token' });
+    assert.deepEqual([told.status, JSON.parse(told.text)], [200, news]);
+    assert.equal((await request({ port: s.port, path: '/onest-latin.woff2', method: 'GET' })).headers['content-type'], 'font/woff2', "the page's typeface");
   } finally {
     await s.close();
   }

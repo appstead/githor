@@ -4,13 +4,19 @@
 
 Git across the repositories of a folder, with AI agents. Two tabs:
 
-- **Checkouts**: every repository right under the folder — branch, ↑/↓ against its upstream, `[gone]`, changes.
-  *Fetch all*, *Update main* (fast-forward only), *Clean merged branches* (merged and gone, you pick), *Refresh*;
-  per repository *Update*, *Finder*, *Terminal*, the editor; opened, its branches with *Copy name*, *Checkout*, *Delete…*.
-- **Pull requests**: GitHub's search where those repositories come from — *Assigned to me*, *Review requested*,
-  *Created by me*, *All open*, *Drafts* with their counts; filters by repository, checks, author, labels, drafts and
-  conflicts. Per pull request, **Agents**: *Start review*, *Fix failed checks*, *Resolve merge conflict and push*;
-  and git: *Checkout locally*, *Update branch*, *Re-run failed checks*, *Ready for review* / *Convert to draft*.
+- **Pull requests**: GitHub's search where those repositories come from: *Review asked*, *Assigned to me*, *Mine*,
+  *All open*, *Drafts*, with their counts; a search, and a *Filter* by repository, checks, author, labels, drafts and
+  conflicts. Each row has one button, what the pull request needs next (*Start review*, *Fix the checks*, *Resolve and
+  push*, *Update branch*, *Open on GitHub*), and everything else under *…*: the agents, their model and effort,
+  *Checkout locally*, *Re-run failed checks*, *Ready for review* / *Convert to draft*.
+- **Checkouts**: every repository right under the folder: branch, changes, ↑/↓ against its upstream, and what it needs:
+  *Commit*, *Push*, *Pull*. *Fetch all*, *Update every main* (fast-forward only), *Clean merged branches* (merged and
+  gone, you pick). Opened, its branches, each with what it is (here now, a Claudestrator task's, merged, gone from
+  GitHub and how many commits are only here) and *Open a pull request*, *Rebase*, *Switch to it*, *Delete*. Finder, a
+  terminal and the editor are under *…*.
+
+What agents do is in cards under either table: a log to watch, *Stop*, and *Push…* once they are done. `/` goes to the
+search, `r` reads the page again.
 
 ## Run it
 
@@ -42,14 +48,14 @@ Claude Code gets exactly the tools a run needs (reading; editing for a fix) and 
 hooks or MCP servers, so a pull request's `.claude/` runs nothing; it runs no commands. Each step has an hour; Stop
 ends it at any step, and when githor ends its runs end and their worktrees go. Only a rebase replaces a branch on
 origin, with `--force-with-lease` to the commit githor saw, and only when every commit origin has on it was rebased;
-every other push is plain. Model and effort in the Agents menu apply to them; a Claudestrator scenario sets its own.
+every other push is plain. Model and effort in a pull request's *…* menu apply to them; a Claudestrator scenario sets its own.
 
 What you pick (the agents' model and effort, the review scenario, the model Claude Code writes with) is kept in
 `~/.githor/prefs.json`, so it is there at the next start, in the browser and inside Claudestrator alike.
 
 ## The GitHub account
 
-Beside each page's title: the account `gh` acts as (the active one of github.com), green while its token works. Its
+In the header: the account `gh` acts as (the active one of github.com), with a red dot once its token fails. Its
 menu switches to another account `gh` is signed in to, with `gh auth switch --hostname <host> --user <login>`: for every
 `gh` on the machine, as in a terminal. A switch made in a terminal shows within seconds (githor asks `gh auth status`
 again only once gh's `hosts.yml` changed), and *Pull requests* reloads as the new account.
@@ -58,14 +64,16 @@ again only once gh's `hosts.yml` changed), and *Pull requests* reloads as the ne
 
 Claude Code writes, in a one-shot call with no tools (a fraction of a cent on Sonnet), what you then edit:
 
-- *Commit…* on a repository with changes: pick the files, write or generate the message (in the style of the
+- *Commit* on a repository with changes: pick the files, write or generate the message (in the style of the
   repository's recent commits), commit, and push if you like.
-- *Pull request…* on a branch: the commits against the base, the repository's PR template, title and description;
+- *Open a pull request* on a branch: the commits against the base, the repository's PR template, title and description;
   githor pushes the branch first if origin does not have it.
-- *Write description…* in a pull request's Agents menu: a new title and description beside the current ones, applied
+- *Write description…* in a pull request's *…* menu: a new title and description beside the current ones, applied
   only when you confirm.
 
 ## In Claudestrator
 
 githor is a Claudestrator plugin too (`library.yaml`): the same pages in the dashboard, under *Git* in its side rail, served by the
-same server as the plugin's backend (`githor serve --embed`), in the dashboard's theme. See `docs/plans/githor-plan.md`.
+same server as the plugin's backend (`githor serve --embed`), in the dashboard's theme and under its header, which has the
+account and the refresh. What waits for you there (changes to push, pull requests that ask your review) is in the side
+rail and on Home: Claudestrator asks `GET /claudestrator/news` once a minute, and GitHub is searched every three. See `docs/plans/githor-plan.md`.

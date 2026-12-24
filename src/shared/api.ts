@@ -44,6 +44,10 @@ export interface Branch {
   behind: number;
   /** In the default branch's history: deleting it loses nothing. */
   merged: boolean;
+  /** For a gone branch, its commits whose change is in no commit of the default branch; null: not counted, or unknown. */
+  unique: number | null;
+  /** The unfinished Claudestrator task that works on it here. */
+  task?: { id: string; title: string };
   /** Its last commit, in seconds since the epoch (UTC). */
   committedAt: number;
 }
@@ -85,7 +89,14 @@ export interface PullRequest extends PrRef {
   draft: boolean;
   review: ReviewState;
   checks: ChecksState;
+  /** Of its last commit's checks: how many failed, of how many; 0 of 0 when GitHub does not count them. */
+  failedChecks: number;
+  totalChecks: number;
   merge: MergeState;
+  /** Its base has commits it lacks, and the repository wants it up to date before a merge. */
+  behind: boolean;
+  /** Your own review is asked for. */
+  asked: boolean;
   labels: string[];
   /** ISO 8601, UTC. */
   updatedAt: string;
@@ -208,15 +219,35 @@ export interface AgentOptions {
   effort: Effort;
 }
 
+/** Something the plugin has for you, shown in Claudestrator's Home; `page` and `id` are where it opens. */
+export interface NewsItem {
+  page: 'pulls' | 'checkouts';
+  id: string;
+  title: string;
+  text: string;
+  action: string;
+}
+
+/** The answer to `GET /claudestrator/news`. `you`: it waits for you; `run`: an agent is at it. */
+export interface News {
+  title: string;
+  count: number;
+  tone: 'you' | 'run' | 'plain';
+  items: NewsItem[];
+}
+
 /** Every method: its params and its result. A method that changes something destructive takes `confirmed: true`. */
 export interface Methods {
-  /** `prefs`: null when none are kept yet. */
-  overview: { params: Record<string, never>; result: { root: string; version: string; tools: Tools; prefs: Prefs | null } };
+  /** `prefs`: null when none are kept yet. `refresh`: look for the tools again (you signed in meanwhile). */
+  overview: { params: { refresh: boolean }; result: { root: string; version: string; tools: Tools; prefs: Prefs | null } };
   setPrefs: { params: { prefs: Prefs }; result: Prefs };
-  checkouts: { params: Record<string, never>; result: { repos: Repo[]; at: string } };
+  /** `fetchedAt`: when the repository fetched longest ago was fetched; null: none ever was. */
+  checkouts: { params: Record<string, never>; result: { repos: Repo[]; at: string; fetchedAt: string | null } };
   branches: { params: { repo: string }; result: Branch[] };
   fetchAll: { params: Record<string, never>; result: RepoOutcome[] };
   updateRepo: { params: { repo: string }; result: RepoOutcome };
+  /** The current branch to origin, as it is; never forced. */
+  pushRepo: { params: { repo: string; confirmed: boolean }; result: RepoOutcome };
   updateMain: { params: Record<string, never>; result: RepoOutcome[] };
   cleanCandidates: { params: Record<string, never>; result: CleanCandidate[] };
   cleanBranches: { params: { items: CleanCandidate[]; confirmed: boolean }; result: RepoOutcome[] };

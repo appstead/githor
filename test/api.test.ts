@@ -25,7 +25,7 @@ function recording(): { deps: HandlerDeps; calls: string[] } {
         },
       }
     );
-  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({}), prefs: new PrefsStore({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'githor-api-')), 'prefs.json') }) } as unknown as HandlerDeps;
+  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({}), news: fake('news'), prefs: new PrefsStore({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'githor-api-')), 'prefs.json') }) } as unknown as HandlerDeps;
   return { deps, calls };
 }
 
@@ -39,6 +39,7 @@ const DESTRUCTIVE: [Method, Record<string, unknown>][] = [
   ['prAction', { pr: PR, action: 'draft' }],
   ['commit', { repo: 'api', paths: ['a.txt'], message: 'fix: a', push: true }],
   ['createPr', { repo: 'api', branch: 'feat/x', base: 'main', title: 'feat: x', body: '', draft: false }],
+  ['pushRepo', { repo: 'api' }],
   ['updatePr', { pr: PR, title: 'feat: x', body: '' }],
   ['pushRun', { id: 'abcd1234' }],
 ];
@@ -85,9 +86,16 @@ function withArgs(answers: Record<string, unknown> = {}): { deps: HandlerDeps; c
         },
       }
     );
-  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({ git: true }), prefs: new PrefsStore({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'githor-api-')), 'prefs.json') }) } as unknown as HandlerDeps;
+  const deps = { root: '/r', version: '1', checkouts: fake('checkouts'), github: fake('github'), agents: fake('agents'), authoring: fake('authoring'), opener: fake('opener'), tools: async () => ({ git: true }), news: fake('news'), prefs: new PrefsStore({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'githor-api-')), 'prefs.json') }) } as unknown as HandlerDeps;
   return { deps, calls };
 }
+
+test("branches: each carries the Claudestrator task that works on it; checkouts say when they were last fetched", async () => {
+  const { deps } = withArgs({ 'checkouts.branches': [{ name: 'feat/x' }, { name: 'main' }], 'agents.tasksIn': new Map([['feat/x', { id: 'SHOP-1', title: 'Guest checkout' }]]), 'checkouts.list': [], 'checkouts.fetchedAt': '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(await call(deps, 'branches', { repo: 'api' }), [{ name: 'feat/x', task: { id: 'SHOP-1', title: 'Guest checkout' } }, { name: 'main' }]);
+  assert.equal(((await call(deps, 'checkouts', {})) as { fetchedAt: string }).fetchedAt, '2026-01-01T00:00:00.000Z');
+});
+
 const call = (deps: HandlerDeps, method: Method, params: unknown): Promise<unknown> => (handlers(deps)[method] as (p: unknown) => Promise<unknown>)(params);
 const OPTS = { model: 'sonnet', effort: 'low' };
 
@@ -130,7 +138,7 @@ test('params: what the page sends is narrowed before any module sees it; anythin
 });
 
 test('params: each method hands its module exactly what it narrowed', async () => {
-  const { deps, calls } = withArgs({ 'agents.dismiss': undefined, 'agents.log': { text: '', next: 0 } });
+  const { deps, calls } = withArgs({ 'checkouts.branches': [], 'agents.tasksIn': new Map(), 'agents.dismiss': undefined, 'agents.log': { text: '', next: 0 } });
   const last = (key: string): unknown[] | undefined => calls.filter(([k]) => k === key).at(-1)?.[1];
 
   assert.deepEqual(await call(deps, 'overview', {}), { root: '/r', version: '1', tools: { git: true }, prefs: null });

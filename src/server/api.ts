@@ -8,6 +8,7 @@ import { ApiError } from './errors.js';
 import type { GitHub } from './github.js';
 import { TABS } from './github.js';
 import { obj } from './narrow.js';
+import type { NewsReader } from './news.js';
 import type { Opener } from './opener.js';
 import type { PrefsStore } from './prefs.js';
 
@@ -71,14 +72,17 @@ export interface HandlerDeps {
   agents: Agents;
   authoring: Authoring;
   opener: Opener;
-  tools: () => Promise<Tools>;
+  /** `refresh`: looked for again now, not as of a minute ago. */
+  tools: (refresh: boolean) => Promise<Tools>;
   prefs: PrefsStore;
+  /** Told when a pull request changed here, so that what asks your review is searched again. */
+  news: Pick<NewsReader, 'forget'>;
 }
 
-export function handlers({ root, version, checkouts, github, agents, authoring, opener, tools, prefs }: HandlerDeps): Handlers {
+export function handlers({ root, version, checkouts, github, agents, authoring, opener, tools, prefs, news }: HandlerDeps): Handlers {
   return {
-    overview: async () => {
-      const [t, kept] = await Promise.all([tools(), prefs.load()]);
+    overview: async (p) => {
+      const [t, kept] = await Promise.all([tools(bool(obj(p), 'refresh')), prefs.load()]);
       return { root, version, tools: t, prefs: kept };
     },
     setPrefs: async (p) => {
@@ -86,10 +90,18 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
       await prefs.save(kept);
       return kept;
     },
-    checkouts: async () => ({ repos: await checkouts.list(), at: new Date().toISOString() }),
-    branches: async (p) => checkouts.branches(str(obj(p), 'repo')),
+    checkouts: async () => {
+      const repos = await checkouts.list();
+      return { repos, at: new Date().toISOString(), fetchedAt: await checkouts.fetchedAt() };
+    },
+    branches: async (p) => {
+      const repo = str(obj(p), 'repo');
+      const [list, tasks] = await Promise.all([checkouts.branches(repo), agents.tasksIn(repo)]);
+      return list.map((b) => ({ ...b, ...(tasks.has(b.name) && { task: tasks.get(b.name)! }) }));
+    },
     fetchAll: async () => checkouts.fetchAll(),
     updateRepo: async (p) => checkouts.updateRepo(str(obj(p), 'repo')),
+    pushRepo: async (p) => checkouts.pushRepo(str(obj(p), 'repo'), confirmed(obj(p), 'pushing')),
     updateMain: async () => checkouts.updateMain(),
     cleanCandidates: async () => checkouts.cleanCandidates(),
     cleanBranches: async (p) => checkouts.cleanBranches(candidates(obj(p)['items']), confirmed(obj(p), 'deleting branches')),
@@ -120,7 +132,9 @@ export function handlers({ root, version, checkouts, github, agents, authoring, 
       const local = checkouts.localOf(pr.owner, pr.repo);
       const act = () => github.action({ pr, action, cwd: local ? checkouts.path(local) : null });
       // A checkout switches the branch of the user's working tree: a write to that repository like any other.
-      return { message: await (action === 'checkout' && local ? checkouts.write(local, act) : act()) };
+      const message = await (action === 'checkout' && local ? checkouts.write(local, act) : act());
+      news.forget();
+      return { message };
     },
     scenarios: async () => agents.scenarios(),
     startAgent: async (p) => {

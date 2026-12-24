@@ -11,7 +11,7 @@ const { ApiFailure, call, embedded, openLink, startPage } = await import('../../
 test('page api: the token from the fragment is sent with each call, kept for reloads and gone from the address', async () => {
   const server = fakeServer({ overview: () => ({ root: '/r', version: '1', tools: { git: true, claude: false, claudestrator: null, gh: { ok: true, user: 'me' } }, prefs: null }) });
 
-  await call('overview', {});
+  await call('overview', { refresh: false });
 
   assert.equal(server.calls[0]?.token, 't0k');
   assert.equal(sessionStorage.getItem('githor-token'), 't0k');
@@ -23,13 +23,13 @@ test('page api: the token from the fragment is sent with each call, kept for rel
 
 test('page api: a refusal keeps its code; a lost session and a server that is gone each say what to do', async () => {
   fakeServer({ overview: () => Promise.reject(new Refusal('no_owners', 'none here')) });
-  await assert.rejects(call('overview', {}), (e: unknown) => e instanceof ApiFailure && e.code === 'no_owners' && e.message === 'none here');
+  await assert.rejects(call('overview', { refresh: false }), (e: unknown) => e instanceof ApiFailure && e.code === 'no_owners' && e.message === 'none here');
 
   globalThis.fetch = async () => new Response('forbidden', { status: 403 });
-  await assert.rejects(call('overview', {}), (e: unknown) => e instanceof ApiFailure && e.code === 'no_token');
+  await assert.rejects(call('overview', { refresh: false }), (e: unknown) => e instanceof ApiFailure && e.code === 'no_token');
 
   globalThis.fetch = async () => Promise.reject(new TypeError('Failed to fetch'));
-  await assert.rejects(call('overview', {}), (e: unknown) => e instanceof ApiFailure && e.code === 'offline');
+  await assert.rejects(call('overview', { refresh: false }), (e: unknown) => e instanceof ApiFailure && e.code === 'offline');
 });
 
 test('page api: on its own, a link opens in a new tab with no opener', () => {
